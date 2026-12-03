@@ -1,10 +1,11 @@
 // Екран введення: калькулятор, категорія, рахунок, дата, нотатка.
-import { h, icon, todayStr, monthOf, calc, fmtNum, fmtMoney, curSign, round2, uid } from '../util.js';
-import { state, put, remove, accounts, account, isFlow, cat, catLabel, isLeaf, quickCats, monthRate, lastExchangeRate, setPref } from '../store.js';
+import { h, icon, todayStr, monthOf, calc, fmtNum, fmtMoney, money, round2, uid, shortDate } from '../util.js';
+import { state, put, remove, accounts, account, isFlow, cat, isLeaf, quickCats, monthRate, lastExchangeRate, setPref, balances } from '../store.js';
 import { openPicker } from './picker.js';
-import { toast, ask } from '../ui.js';
+import { toast, ask, choose } from '../ui.js';
 
 const TYPES = [['expense', 'Витрата'], ['income', 'Дохід'], ['exchange', 'Обмін'], ['transfer', 'Переказ']];
+const TITLES = { expense: 'Нова витрата', income: 'Новий дохід', exchange: 'Обмін валюти', transfer: 'Переказ', adjust: 'Коригування' };
 const OPS = /[+\-×÷]/;
 const OP_LABEL = { '÷': 'Поділити', '×': 'Помножити', '-': 'Мінус', '+': 'Плюс' };
 
@@ -90,19 +91,19 @@ export function openEntry({ id, type, from, to } = {}) {
   // ───── побудова ─────
   function build() {
     const top = h('div', { class: 'entry-top' },
-      h('button', { class: 'icon-btn', 'aria-label': 'Закрити', onclick: close }, icon('close')),
-      f.type === 'adjust'
-        ? h('div', { style: 'text-align:center;font-weight:600' }, 'Рух готівки / коригування')
-        : h('div', { class: 'seg', role: 'group', 'aria-label': 'Тип запису' }, TYPES.map(([t, label]) =>
-            h('button', { 'aria-pressed': t === f.type ? 'true' : 'false', onclick: () => {
-              if (t === f.type) return;
-              f.type = t; f.category = ''; f.needCat = false; defaults(t); build();
-            } }, label))),
+      h('button', { class: 'textbtn', onclick: close }, 'Скасувати'),
+      h('div', { class: 'ttl' }, ex ? 'Редагування' : TITLES[f.type]),
       ex ? h('button', { class: 'icon-btn', 'aria-label': 'Видалити запис', onclick: del }, icon('trash')) : h('span'));
+    const seg = f.type === 'adjust' ? null
+      : h('div', { class: 'seg entry-seg', role: 'group', 'aria-label': 'Тип запису' }, TYPES.map(([t, label]) =>
+          h('button', { 'aria-pressed': t === f.type ? 'true' : 'false', onclick: () => {
+            if (t === f.type) return;
+            f.type = t; f.category = ''; f.needCat = false; defaults(t); build();
+          } }, label)));
 
     amountEl = h('div', { class: 'amount' });
     let quick = null;
-    if (f.type === 'expense' || f.type === 'income') {
+    if (state.prefs.quickRow && (f.type === 'expense' || f.type === 'income')) {
       const qc = quickCats(f.type);
       if (qc.length) {
         quick = h('div', { class: 'quick', role: 'group', 'aria-label': 'Часті категорії' }, qc.map(c =>
@@ -110,7 +111,7 @@ export function openEntry({ id, type, from, to } = {}) {
             h('span', { 'aria-hidden': 'true' }, c.emoji || '•'), c.name)));
       }
     }
-    el.replaceChildren(top, amountEl, quick || h('div', { style: 'height:6px' }), fields(), keypad());
+    el.replaceChildren(...[top, seg, amountEl, quick, fields(), keypad()].filter(Boolean));
     drawAmount();
   }
 
@@ -127,23 +128,31 @@ export function openEntry({ id, type, from, to } = {}) {
     const shown = hasOp ? fmtNum(v == null ? 0 : v) : prettyNum(f.expr || '0');
     const cur = f.type === 'exchange' ? 'USD' : f.currency;
     const canToggle = f.type === 'expense' || f.type === 'income';
-    const curEl = canToggle
-      ? h('button', { class: 'cur toggle', 'aria-label': 'Валюта: ' + (cur === 'USD' ? 'долари' : 'гривні') + '. Натисніть, щоб змінити', onclick: toggleCur }, curSign(cur))
-      : h('span', { class: 'cur' }, curSign(cur));
-    const valueEl = h('div', { class: 'value' + (shown.length > 9 ? ' small' : '') },
-      cur === 'USD' ? [curEl, h('span', null, shown)] : [h('span', null, shown), curEl]);
+    const sym = h('span', { class: 'dimcur' }, cur === 'USD' ? '$' : ' ₴');
+    const len = shown.length;
+    const valueEl = h('div', { class: 'value' + (len > 12 ? ' tiny' : len > 8 ? ' small' : ''), 'aria-live': 'polite' },
+      cur === 'USD' ? [sym, h('span', { class: 'num' }, shown)] : [h('span', { class: 'num' }, shown), sym]);
+    let pill;
+    if (canToggle) {
+      pill = h('button', { class: 'pill', 'aria-label': 'Валюта: ' + (cur === 'USD' ? 'долари' : 'гривні') + '. Змінити', onclick: toggleCur }, cur, icon('updown'));
+    } else if (f.type === 'exchange') {
+      pill = h('span', { class: 'pill' }, 'USD → UAH');
+    } else {
+      pill = h('span', { class: 'pill' }, cur);
+    }
     let conv = null;
     if (f.type === 'exchange') {
-      convOut = h('b', { class: 'num' }, fmtMoney(round2((v || 0) * rateNum()), 'UAH'));
-      conv = h('div', { class: 'conv' }, '× курс ',
+      convOut = h('b', { class: 'num', style: 'font-weight:var(--nw);color:var(--tx)' }, fmtMoney(round2((v || 0) * rateNum()), 'UAH'));
+      conv = h('div', { class: 'conv' }, 'курс ',
         h('input', { value: f.rate, inputmode: 'decimal', 'aria-label': 'Курс, гривень за долар',
           oninput: e => { f.rate = e.target.value; convOut.textContent = fmtMoney(round2((calc(f.expr) || 0) * rateNum()), 'UAH'); } }),
         ' = ', convOut);
     } else if (canToggle && cur === 'USD') {
       const r = monthRate(monthOf(f.date || todayStr()));
-      conv = h('div', { class: 'conv' }, '≈ ' + fmtMoney(round2((v || 0) * r), 'UAH') + ' за курсом місяця ' + fmtNum(r, { decimals: 2 }));
+      conv = h('div', { class: 'conv' }, '≈ ' + fmtMoney(round2((v || 0) * r), 'UAH', { decimals: 0 }) + ' за курсом місяця ' + fmtNum(r, { decimals: 2 }));
     }
-    amountEl.replaceChildren(...[h('div', { class: 'expr', 'aria-live': 'polite' }, hasOp ? f.expr.replace(/-/g, ' − ').replace(/([+×÷])/g, ' $1 ').replace(/\./g, ',') : ''), valueEl, conv].filter(Boolean));
+    const exprText = hasOp ? f.expr.replace(/-/g, ' − ').replace(/([+×÷])/g, ' $1 ').replace(/\./g, ',') : '';
+    amountEl.replaceChildren(...[h('div', { class: 'expr' }, exprText), valueEl, pill, conv].filter(Boolean));
   }
   const rateNum = () => parseFloat(String(f.rate).replace(',', '.')) || 0;
 
@@ -157,12 +166,24 @@ export function openEntry({ id, type, from, to } = {}) {
     build();
   }
 
-  function selectRow(label, value, list, onChange, allowEmpty) {
-    const sel = h('select', { 'aria-label': label, onchange: e => onChange(e.target.value) },
-      (allowEmpty || !value) ? h('option', { value: '' }, '—') : null,
-      list.map(a => h('option', { value: a.id, selected: a.id === value }, (a.emoji ? a.emoji + ' ' : '') + a.name)));
-    sel.value = value || '';
-    return h('label', { class: 'frow' }, h('span', { class: 'k' }, label), sel);
+  const accLabel = a => (a ? (a.emoji ? a.emoji + ' ' : '') + a.name : '');
+  function pickAccount(title, list, value, onChange) {
+    const bal = balances();
+    choose(title, list.map(a => ({ id: a.id, emoji: a.emoji || '💰', label: a.name,
+      value: isFlow(a) ? 'не рахуємо' : money(bal[a.id] || 0, a.currency, { decimals: 0 }) })), value, onChange);
+  }
+  function accRow(label, value, list, onChange) {
+    const a = account(value);
+    return h('button', { class: 'frow', onclick: () => pickAccount(label, list, value, id => { onChange(id); build(); }) },
+      h('span', { class: 'k' }, label),
+      h('span', { class: 'v' + (a ? '' : ' ph') }, a ? accLabel(a) : 'Оберіть рахунок'),
+      icon('chev'));
+  }
+
+  function dateText(d) {
+    const t = todayStr();
+    const y = new Date(); y.setDate(y.getDate() - 1);
+    return d === t ? 'Сьогодні' : d === todayStr(y) ? 'Вчора' : shortDate(d);
   }
 
   function fields() {
@@ -170,29 +191,34 @@ export function openEntry({ id, type, from, to } = {}) {
     const accs = accounts().filter(a => !a.hidden);
     if (f.type === 'expense' || f.type === 'income') {
       const c = cat(f.category);
+      const parent = c && c.parent ? cat(c.parent) : null;
       rows.push(h('button', { class: 'frow' + (f.needCat ? ' need' : ''), onclick: () => openPicker(f.type, f.category, x => { f.category = x.id; f.needCat = false; build(); }) },
         h('span', { class: 'k' }, 'Категорія'),
-        h('span', { class: 'v' + (c ? '' : ' placeholder') }, c ? catLabel(c) + (c.parent ? '  ·  ' + (cat(c.parent) || {}).name : '') : 'Оберіть категорію')));
-      rows.push(selectRow('Рахунок', f.account, accs, v => { f.account = v; f.currency = accCur(v); drawAmount(); }));
+        h('span', { class: 'v' + (c ? '' : ' ph') }, c ? (c.emoji ? c.emoji + ' ' : '') + c.name : 'Оберіть категорію',
+          parent ? h('span', { class: 'faint' }, '  ·  ' + parent.name) : null),
+        icon('chev')));
+      rows.push(accRow('Рахунок', f.account, accs, v => { f.account = v; f.currency = accCur(v); }));
     } else if (f.type === 'exchange') {
-      rows.push(selectRow('Віддаю', f.account, accs.filter(a => a.currency === 'USD'), v => { f.account = v; }, !!ex));
-      rows.push(selectRow('Отримую', f.toAccount, accs.filter(a => a.currency === 'UAH'), v => { f.toAccount = v; build(); }, !!ex));
+      rows.push(accRow('Віддаю', f.account, accs.filter(a => a.currency === 'USD'), v => { f.account = v; }));
+      rows.push(accRow('Отримую', f.toAccount, accs.filter(a => a.currency === 'UAH'), v => { f.toAccount = v; }));
       const stashAcc = accs.find(a => a.currency === 'UAH' && !isFlow(a));
       if (!ex && isFlow(account(f.toAccount)) && stashAcc) {
-        rows.push(h('label', { class: 'frow' }, h('span', { class: 'k' }, 'У тумбочку'),
+        rows.push(h('label', { class: 'frow noarrow' }, h('span', { class: 'k' }, 'У тумбочку'),
           h('input', { type: 'text', inputmode: 'decimal', value: f.stash, placeholder: '0 ₴', 'aria-label': 'Скільки гривень покласти в ' + stashAcc.name,
             oninput: e => { f.stash = e.target.value; } })));
       }
     } else if (f.type === 'transfer') {
-      rows.push(selectRow('З рахунку', f.account, accs, v => { f.account = v; f.currency = accCur(v); drawAmount(); }));
-      rows.push(selectRow('На рахунок', f.toAccount, accs, v => { f.toAccount = v; }));
+      rows.push(accRow('З рахунку', f.account, accs, v => { f.account = v; f.currency = accCur(v); }));
+      rows.push(accRow('На рахунок', f.toAccount, accs, v => { f.toAccount = v; }));
     } else {
-      rows.push(selectRow('Рахунок', f.account, accs, v => { f.account = v; f.currency = accCur(v); drawAmount(); }));
+      rows.push(accRow('Рахунок', f.account, accs, v => { f.account = v; f.currency = accCur(v); }));
     }
-    rows.push(h('label', { class: 'frow' }, h('span', { class: 'k' }, 'Дата'),
-      h('input', { type: 'date', value: f.date, 'aria-label': 'Дата', onchange: e => { f.date = e.target.value || todayStr(); drawAmount(); } })));
-    rows.push(h('label', { class: 'frow' }, h('span', { class: 'k' }, 'Нотатка'),
-      h('input', { type: 'text', value: f.note, placeholder: 'Необовʼязково', maxlength: 200, enterkeyhint: 'done', 'aria-label': 'Нотатка', oninput: e => { f.note = e.target.value; } })));
+    const dateIn = h('input', { type: 'date', class: 'overlay', value: f.date, max: '2100-12-31', 'aria-label': 'Дата',
+      onchange: e => { f.date = e.target.value || todayStr(); build(); } });
+    dateIn.addEventListener('click', () => { try { dateIn.showPicker && dateIn.showPicker(); } catch (e) { /* iOS відкриває сам */ } });
+    rows.push(h('label', { class: 'frow' }, h('span', { class: 'k' }, 'Дата'), h('span', { class: 'v' }, dateText(f.date)), icon('chev'), dateIn));
+    rows.push(h('label', { class: 'frow noarrow' }, h('span', { class: 'k' }, 'Нотатка'),
+      h('input', { type: 'text', value: f.note, placeholder: 'Додати нотатку', maxlength: 200, enterkeyhint: 'done', 'aria-label': 'Нотатка', oninput: e => { f.note = e.target.value; } })));
     return h('div', { class: 'fields' }, rows);
   }
 
@@ -200,7 +226,7 @@ export function openEntry({ id, type, from, to } = {}) {
     const keys = ['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '-', ',', '0', '⌫', '+'];
     const btns = keys.map(k => {
       const isOp = OPS.test(k);
-      const b = h('button', { class: 'key' + (isOp ? ' op' : ''), 'aria-label': k === '⌫' ? 'Стерти (утримуйте, щоб очистити)' : (OP_LABEL[k] || k), onclick: () => press(k) },
+      const b = h('button', { class: 'key' + (isOp ? ' op' : k === '⌫' ? ' bs' : ''), 'aria-label': k === '⌫' ? 'Стерти (утримуйте, щоб очистити)' : (OP_LABEL[k] || k), onclick: () => press(k) },
         k === '⌫' ? icon('backspace') : (k === '-' ? '−' : k));
       if (k === '⌫') {
         let t;

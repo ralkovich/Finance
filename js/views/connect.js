@@ -38,7 +38,7 @@ export function renderConnect(prefill, done) {
       token.value = raw.slice(i + 1);
     } catch (e) { /* не наше посилання */ }
   });
-  const btn = h('button', { class: 'btn btn-primary', style: 'margin-top:6px' }, 'Підключити');
+  const btn = h('button', { class: 'btn btn-primary', style: 'margin-top:4px' }, 'Підключити');
   btn.onclick = async () => {
     err.textContent = '';
     const u = url.value.trim(), t = token.value.trim();
@@ -63,7 +63,7 @@ export function renderConnect(prefill, done) {
   return h('main', { class: 'screen', style: 'padding-bottom:40px' },
     h('h1', { class: 'title', style: 'margin:24px 0 8px' }, 'Підключення до таблиці'),
     h('p', { class: 'muted', style: 'margin:0 0 20px;line-height:1.5' }, 'Адресу і ключ знайдете в таблиці «Фінанси — трекер» на листі «Підключення». Або вставте в поле адреси посилання з налаштувань іншого пристрою — ключ підставиться сам.'),
-    h('div', { class: 'card' },
+    h('div', { class: 'card', style: 'padding:16px' },
       h('label', { class: 'field' }, h('span', null, 'Адреса веб-застосунку'), url),
       h('label', { class: 'field' }, h('span', null, 'Ключ доступу'), token),
       btn, err));

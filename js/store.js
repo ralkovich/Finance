@@ -10,7 +10,11 @@ export const state = {
   cursor: 0,
   tables: { tx: {}, categories: {}, accounts: {}, rates: {} },
   outbox: [],           // [{table, row}]
-  prefs: { catSort: 'manual', lastAccount: {}, lastRate: null },
+  prefs: {
+    catSort: 'manual', lastAccount: {}, lastRate: null,
+    theme: 'system', font: 'Verdana', boldNums: false, boldCur: false, tabLabels: true, quickRow: false,
+    pinHash: '', an: { view: 'ring', period: 'month', cur: 'UAH' },
+  },
   sync: { status: 'idle', error: '', last: 0 },
 };
 
@@ -179,3 +183,52 @@ export function monthsWithData() {
 }
 
 export const pendingCount = () => state.outbox.length;
+
+// ───── аналітика ─────
+
+/** Верхня група категорії (для підкатегорії — її батьківська). */
+export function topOf(catId) {
+  const c = cat(catId);
+  if (!c) return null;
+  return c.parent ? (cat(c.parent) || c) : c;
+}
+
+/** Витрати за місяці (масив YYYY-MM) по верхніх групах: {topId: грн}. */
+export function expenseByTop(months) {
+  const set = new Set(months);
+  const out = {};
+  txAll().forEach(t => {
+    if (t.type !== 'expense' || !set.has(t.month)) return;
+    const top = topOf(t.category);
+    const id = top ? top.id : '_none';
+    out[id] = (out[id] || 0) + uahOf(t);
+  });
+  return out;
+}
+
+export function incomeOf(months) {
+  const set = new Set(months);
+  return txAll().reduce((s, t) => s + (t.type === 'income' && set.has(t.month) ? uahOf(t) : 0), 0);
+}
+
+/** Середні витрати на місяць за попередні місяці з даними (до 12). byTop — для однієї групи. */
+export function averageBefore(month, topId) {
+  const months = monthsWithData().filter(m => m < month).slice(-12);
+  const vals = months.map(m => {
+    if (topId) return expenseByTop([m])[topId] || 0;
+    return monthTotals(m).expense;
+  });
+  const withData = months.filter(m => monthTotals(m).expense > 0);
+  if (!withData.length) return 0;
+  const sum = vals.reduce((a, b) => a + b, 0);
+  return sum / withData.length;
+}
+
+/** Курс для перерахунку в $: останній внесений обмін. */
+export function latestRate() {
+  return lastExchangeRate() || monthRate(monthOf(todayStr()));
+}
+export function latestExchangeDate() {
+  const ex = txAll().filter(t => t.type === 'exchange' && Number(t.rate) > 0).sort((a, b) => (a.date < b.date ? 1 : -1));
+  return ex.length ? ex[0].date : '';
+}

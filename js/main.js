@@ -1,14 +1,19 @@
 import { load, state, subscribe, onLocalChange } from './store.js';
 import { startAutoSync, schedule } from './sync.js';
 import { h, icon } from './util.js';
+import { applyPrefs } from './theme.js';
 import { renderHome } from './views/home.js';
 import { renderMoney } from './views/money.js';
 import { renderSettings } from './views/settings.js';
 import { renderAnalytics } from './views/analytics.js';
+import { renderCategories, renderCategoryEdit, resetCategoryDraft } from './views/categories.js';
+import { renderFonts } from './views/fonts.js';
 import { renderConnect, readConnectLink } from './views/connect.js';
 import { openEntry } from './views/entry.js';
+import { needsUnlock, showLock, watchLock } from './views/lock.js';
 
 load();
+applyPrefs();
 const linkCfg = readConnectLink();
 onLocalChange(() => schedule(400));
 
@@ -21,30 +26,48 @@ const TABS = [
 ];
 
 function tabbar(active) {
-  const tab = t => h('a', { class: 'tab', href: t.href, 'aria-current': t.id === active ? 'page' : null, style: 'text-decoration:none' }, icon(t.icon), t.label);
-  return h('nav', { class: 'tabbar', 'aria-label': 'Розділи' },
+  const tab = t => h('a', { class: 'tab', href: t.href, 'aria-label': t.label, 'aria-current': t.id === active ? 'page' : null }, icon(t.icon), h('span', null, t.label));
+  return h('nav', { class: 'tabbar' + (state.prefs.tabLabels === false ? ' nolabels' : ''), 'aria-label': 'Розділи' },
     tab(TABS[0]), tab(TABS[1]),
     h('button', { class: 'fab', 'aria-label': 'Додати запис', onclick: () => openEntry() }, icon('plus')),
     tab(TABS[2]), tab(TABS[3]));
 }
 
 let rafPending = false;
+let lastHash = null;
+let deferred = false;
+// поки людина друкує в полі на тому самому екрані, не перемальовуємо (щоб не злітав фокус)
+const typing = () => {
+  const a = document.activeElement;
+  return a && app.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'color';
+};
+app.addEventListener('focusout', () => { if (deferred) { deferred = false; setTimeout(render, 0); } });
+
 export function render() {
   if (rafPending) return;
   rafPending = true;
   requestAnimationFrame(() => {
     rafPending = false;
+    if (state.config && location.hash === lastHash && typing()) { deferred = true; return; }
+    lastHash = location.hash;
+    applyPrefs();
     const y = window.scrollY;
     if (!state.config) {
       app.replaceChildren(renderConnect(linkCfg, () => { location.hash = '#/'; render(); }));
       return;
     }
-    const [, page = '', arg] = (location.hash || '#/').split('/');
-    let view, active = page || 'home';
-    if (page === 'money') view = renderMoney(arg ? decodeURIComponent(arg) : null);
-    else if (page === 'settings') view = renderSettings();
+    const parts = (location.hash || '#/').replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+    const page = parts[0] || 'home';
+    let view, active = page;
+    if (page === 'money') view = renderMoney(parts[1] || null);
     else if (page === 'analytics') view = renderAnalytics();
-    else { view = renderHome(); active = 'home'; }
+    else if (page === 'settings') {
+      if (parts[1] === 'fonts') view = renderFonts();
+      else if (parts[1] === 'categories') view = renderCategories(parts[2] === 'income' ? 'income' : 'expense');
+      else if (parts[1] === 'category') view = renderCategoryEdit(parts[2], parts[3], parts[4]);
+      else view = renderSettings();
+    } else { view = renderHome(); active = 'home'; }
+    if (!(page === 'settings' && parts[1] === 'category')) resetCategoryDraft();
     app.replaceChildren(view, tabbar(active));
     window.scrollTo(0, y);
   });
@@ -54,7 +77,18 @@ window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); }
 subscribe(render);
 render();
 startAutoSync();
+if (needsUnlock()) showLock();
+watchLock();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  // нова версія застосунку встановилась — перезавантажуємо, якщо зараз нічого не вводять
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    if (document.getElementById('overlay-root').children.length || document.querySelector('.lock')) return;
+    reloaded = true;
+    location.reload();
+  });
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

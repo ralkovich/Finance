@@ -1,69 +1,104 @@
-import { h, icon, fmtMoney, monthOf, todayStr, addMonths, monthTitle, dayLabel } from '../util.js';
-import { monthTotals, txOfMonth, monthsWithData, uahOf, emit } from '../store.js';
-import { syncChip, txItem } from './common.js';
+// Головна: сума за місяць, найбільші категорії, записи по днях.
+import { h, icon, money, monthOf, todayStr, monthTitle, dayLabel } from '../util.js';
+import { state, monthTotals, txOfMonth, uahOf, emit, expenseByTop, averageBefore, cat, setPref } from '../store.js';
+import { colorOf } from '../theme.js';
+import { syncChip, txItem, sel, openMonthSheet, plural } from './common.js';
 import { openEntry } from './entry.js';
 
-let month = monthOf(todayStr());
-const plural = (n, one, few, many) => {
-  const a = n % 10, b = n % 100;
-  return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
-};
 let showImported = false;
+const isImportAgg = x => x.source === 'import' && /^(Перенесено з таблиці|Залишок на момент переносу)/.test(x.note || '');
+const pct = v => Math.round(v * 100) + '%';
 
 export function renderHome() {
-  const months = monthsWithData();
-  const first = months[0];
+  const month = sel.month;
   const current = monthOf(todayStr());
   const t = monthTotals(month);
-  const diff = t.income - t.expense;
   const list = txOfMonth(month);
-  const imported = list.filter(x => x.source === 'import' && /^(Перенесено з таблиці|Залишок на момент переносу)/.test(x.note || ''));
-  const regular = list.filter(x => !imported.includes(x));
-
-  const go = n => { month = addMonths(month, n); showImported = false; window.scrollTo(0, 0); emit(); };
+  const imported = list.filter(isImportAgg);
+  const regular = list.filter(x => !isImportAgg(x));
 
   const head = h('div', { class: 'topbar' },
-    h('div', { class: 'month-switch' },
-      h('button', { 'aria-label': 'Попередній місяць', disabled: month <= first, onclick: () => go(-1) }, icon('left')),
-      h('h1', { class: 'title' }, monthTitle(month)),
-      h('button', { 'aria-label': 'Наступний місяць', disabled: month >= current, onclick: () => go(1) }, icon('right'))),
+    h('button', { class: 'title-btn', 'aria-label': 'Обрати місяць, зараз ' + monthTitle(month),
+      onclick: () => openMonthSheet(month, m => { sel.month = m; showImported = false; window.scrollTo(0, 0); emit(); }) },
+      monthTitle(month), icon('down2')),
     syncChip());
 
-  const ratio = t.income > 0 ? Math.min(1, t.expense / t.income) : (t.expense > 0 ? 1 : 0);
-  const summary = h('section', { class: 'summary' },
-    h('div', { class: 'label' }, 'Витрачено'),
-    h('div', { class: 'big' }, fmtMoney(t.expense)),
-    h('div', { class: 'row' },
-      h('div', null, h('span', { class: 'label' }, 'Дохід'), h('span', { class: 'num pos' }, fmtMoney(t.income))),
-      h('div', null, h('span', { class: 'label' }, diff >= 0 ? 'Залишилось' : 'Перевитрата'), h('span', { class: 'num ' + (diff >= 0 ? '' : 'neg') }, fmtMoney(Math.abs(diff))))),
-    t.income > 0 || t.expense > 0
-      ? h('div', { class: 'meter', title: 'Частка витрат від доходу' }, h('i', { class: t.expense > t.income ? 'over' : '', style: 'width:' + Math.round(ratio * 100) + '%' }))
-      : null);
+  return h('main', { class: 'screen stack' }, head, hero(month, current, t), topCard(month, t), days(month, current, regular), importedBlock(imported),
+    !list.length && month !== current ? h('div', { class: 'empty' }, h('strong', null, 'Записів немає'), 'За цей місяць даних немає.') : null);
+}
 
-  const days = [];
+function hero(month, current, t) {
+  // для поточного місяця порівнюємо з середнім на цю дату, для минулих — з повним середнім
+  let avg = averageBefore(month);
+  let avgLabel = 'до середнього';
+  if (month === current && avg > 0) {
+    const d = new Date();
+    const days = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    avg = avg * d.getDate() / days;
+    avgLabel = 'до звичного темпу';
+  }
+  const ch = avg > 0 && t.expense > 0 ? t.expense / avg - 1 : null;
+  const chCls = ch == null ? '' : ch > 0.05 ? 'neg' : ch < -0.05 ? 'pos' : 'muted';
+  const diff = t.income - t.expense;
+  const over = diff < 0;
+  const share = t.income > 0 ? t.expense / t.income : null;
+  return h('section', { class: 'hero' },
+    h('div', { class: 'label' }, 'Витрачено за місяць'),
+    h('div', { class: 'big' + (Math.round(t.expense) >= 10000000 ? ' long' : '') }, money(t.expense, 'UAH', { decimals: 0, dim: true })),
+    h('div', { class: 'line' },
+      ch != null ? h('span', { class: chCls }, h('b', { class: 'num', style: 'color:inherit' }, (ch >= 0 ? '+' : '−') + pct(Math.abs(ch))), ' ' + avgLabel) : null,
+      h('span', null, 'Дохід ', h('b', null, money(t.income, 'UAH', { decimals: 0 })))),
+    share != null ? h('div', { class: 'bar', role: 'img', 'aria-label': 'Витрати — ' + pct(share) + ' від доходу' },
+      h('i', { style: 'width:' + Math.min(100, Math.round(share * 100)) + '%;background:' + (over ? 'var(--neg)' : 'var(--hl)') })) : null,
+    share != null ? h('div', { class: 'cap' },
+      h('span', null, over ? 'Перевитрата ' : 'Залишилось ', h('b', null, money(Math.abs(diff), 'UAH', { decimals: 0 }))),
+      h('span', null, 'Від доходу ', h('b', null, pct(share)))) : null);
+}
+
+function topCard(month, t) {
+  const by = expenseByTop([month]);
+  const rows = Object.entries(by).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  if (!rows.length) return null;
+  const max = rows[0][1];
+  const goAll = () => { state.prefs.an = Object.assign({}, state.prefs.an, { view: 'rank', period: 'month' }); setPref('an', state.prefs.an); };
+  return h('section', { class: 'card', style: 'padding:4px 0 6px' },
+    h('div', { class: 'card-head' }, h('h2', null, 'Найбільші витрати'), h('a', { href: '#/analytics', onclick: goAll }, 'Усі категорії')),
+    rows.map(([id, v]) => {
+      const c = cat(id);
+      return h('a', { class: 'toprow', href: '#/analytics', onclick: goAll },
+        h('span', { class: 'emo', 'aria-hidden': 'true' }, (c && c.emoji) || '🧾'),
+        h('span', { style: 'min-width:0' },
+          h('span', { class: 'nm' }, c ? c.name : 'Без категорії'),
+          h('span', { class: 'bar', style: 'display:block' }, h('i', { style: 'width:' + Math.max(2, Math.round(v / max * 100)) + '%;background:' + colorOf(c) }))),
+        h('span', { class: 'amt' }, money(v, 'UAH', { decimals: 0 }), h('small', null, t.expense ? pct(v / t.expense) : '')));
+    }));
+}
+
+function days(month, current, regular) {
+  const today = todayStr();
   const byDay = new Map();
+  if (month === current) byDay.set(today, []);
   regular.forEach(x => { if (!byDay.has(x.date)) byDay.set(x.date, []); byDay.get(x.date).push(x); });
-  for (const [date, items] of byDay) {
+  const dates = [...byDay.keys()].sort().reverse();
+  return dates.map(date => {
+    const items = byDay.get(date);
     const spent = items.filter(x => x.type === 'expense').reduce((a, x) => a + uahOf(x), 0);
-    days.push(h('section', { class: 'day' },
-      h('div', { class: 'day-head' }, h('span', null, dayLabel(date)), spent ? h('span', { class: 'num' }, '−' + fmtMoney(spent)) : null),
-      h('div', { class: 'list' }, items.map(x => txItem(x, () => openEntry({ id: x.id }))))));
-  }
+    return h('section', null,
+      h('div', { class: 'sec-head' }, h('h2', null, dayLabel(date)),
+        spent ? h('span', { class: 'link', style: 'font-variant-numeric:tabular-nums' }, money(spent, 'UAH', { sign: '−', decimals: 0 })) : null),
+      items.length
+        ? h('div', { class: 'listcard' }, items.map(x => txItem(x, () => openEntry({ id: x.id }))))
+        : h('button', { class: 'listcard emptyday', onclick: () => openEntry() }, 'Сьогодні ще нічого. Натисніть «+», щоб додати витрату.'));
+  });
+}
 
-  let importBlock = null;
-  if (imported.length) {
-    importBlock = h('section', { class: 'day' },
-      h('div', { class: 'day-head' }, h('span', null, 'Перенесено з таблиці'), h('span', null, 'суми за місяць')),
-      h('div', { class: 'list' },
-        showImported ? imported.map(x => txItem(x, () => openEntry({ id: x.id }))) : null,
-        h('button', { class: 'imported', onclick: () => { showImported = !showImported; emit(); } },
-          h('span', null, showImported ? 'Згорнути' : 'Показати ' + imported.length + ' ' + plural(imported.length, 'запис', 'записи', 'записів')), icon(showImported ? 'chev' : 'down'))));
-  }
-
-  const empty = !list.length
-    ? h('div', { class: 'empty' }, h('strong', null, month === current ? 'Цього місяця ще нічого' : 'Записів немає'),
-        month === current ? 'Натисніть жовту кнопку «+», щоб додати першу витрату.' : 'За цей місяць даних немає.')
-    : null;
-
-  return h('main', { class: 'screen' }, head, summary, days, importBlock, empty);
+function importedBlock(imported) {
+  if (!imported.length) return null;
+  return h('section', null,
+    h('div', { class: 'sec-head' }, h('h2', null, 'Перенесено з таблиці'), h('span', { class: 'link' }, 'суми за місяць')),
+    h('div', { class: 'listcard' },
+      showImported ? imported.map(x => txItem(x, () => openEntry({ id: x.id }))) : null,
+      h('button', { class: 'more', style: showImported ? '' : 'border-top:0', 'aria-expanded': showImported ? 'true' : 'false', onclick: () => { showImported = !showImported; emit(); } },
+        h('span', null, showImported ? 'Згорнути' : 'Показати ' + imported.length + ' ' + plural(imported.length, 'запис', 'записи', 'записів')),
+        icon(showImported ? 'up' : 'dn'))));
 }

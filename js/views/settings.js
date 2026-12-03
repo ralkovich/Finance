@@ -1,16 +1,33 @@
+// Налаштування: вигляд, введення й категорії, безпека й синхронізація.
 import { h, icon } from '../util.js';
-import { state, save, emit, setPref, pendingCount } from '../store.js';
+import { state, emit, setPref, pendingCount, categories } from '../store.js';
 import { syncNow } from '../sync.js';
 import { makeConnectLink } from './connect.js';
-import { toast, ask } from '../ui.js';
+import { fontById } from '../theme.js';
+import { toggleRow, linkRow } from './common.js';
+import { toast, ask, choose } from '../ui.js';
+import { enablePin, disablePin } from './lock.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
+const SORTS = [['manual', 'Вручну'], ['popular', 'Популярні'], ['alpha', 'А–Я']];
+
+function ago(ts) {
+  if (!ts) return 'ще не було';
+  const s = Math.round((Date.now() - ts) / 1000);
+  if (s < 60) return 'щойно';
+  if (s < 3600) return Math.round(s / 60) + ' хв тому';
+  return new Date(ts).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+}
 
 export function renderSettings() {
-  const s = state.sync;
-  const last = s.last ? new Date(s.last).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }) : 'ще не було';
-  const sortSeg = h('div', { class: 'seg' }, [['manual', 'Вручну'], ['popular', 'Популярні'], ['alpha', 'А–Я']].map(([m, l]) =>
-    h('button', { 'aria-pressed': state.prefs.catSort === m ? 'true' : 'false', onclick: () => { setPref('catSort', m); emit(); } }, l)));
+  const p = state.prefs;
+  const pref = (k, v) => { setPref(k, v); emit(); };
+  const sec = (title, ...rows) => h('section', null, h('h2', { class: 'sec-title' }, title), h('div', { class: 'group' }, rows));
+
+  const themeSeg = h('div', { class: 'row' }, h('span', null, 'Тема'),
+    h('div', { class: 'seg', role: 'group', 'aria-label': 'Тема', style: 'width:234px' },
+      [['system', 'Системна'], ['light', 'Світла'], ['dark', 'Темна']].map(([v, l]) =>
+        h('button', { 'aria-pressed': (p.theme || 'system') === v ? 'true' : 'false', onclick: () => pref('theme', v) }, l))));
 
   const copyLink = async () => {
     const link = makeConnectLink();
@@ -22,25 +39,35 @@ export function renderSettings() {
     }
   };
   const disconnect = async () => {
-    if (!(await ask('Відключити цей пристрій?', pendingCount() ? 'Є невідправлені зміни: ' + pendingCount() + '. Вони пропадуть.' : 'Дані в таблиці залишаться, на пристрої вони зітруться.', 'Відключити', true))) return;
+    const n = pendingCount();
+    if (!(await ask('Відключити цей пристрій?', n ? 'Є невідправлені зміни: ' + n + '. Вони пропадуть.' : 'Дані в таблиці залишаться, на пристрої вони зітруться.', 'Відключити', true))) return;
     localStorage.removeItem('fin.v1');
     location.reload();
   };
+  const s = state.sync;
+  const n = pendingCount();
+  const syncVal = s.status === 'error' ? 'помилка' : s.status === 'offline' ? 'офлайн' : n ? 'не відправлено: ' + n : ago(s.last);
+  const sortLabel = (SORTS.find(x => x[0] === p.catSort) || SORTS[0])[1];
 
-  return h('main', { class: 'screen' },
+  return h('main', { class: 'screen stack' },
     h('div', { class: 'topbar' }, h('h1', { class: 'title' }, 'Налаштування')),
-    h('h2', { class: 'subtitle' }, 'Синхронізація'),
-    h('div', { class: 'rows' },
-      h('div', { class: 'rowline' }, h('span', null, 'Остання'), h('span', { class: 'val' }, last)),
-      h('div', { class: 'rowline' }, h('span', null, 'Чекають відправки'), h('span', { class: 'val' }, String(pendingCount()))),
-      s.error ? h('div', { class: 'rowline' }, h('span', null, 'Помилка'), h('span', { class: 'val neg' }, s.error)) : null,
-      h('button', { class: 'rowline', style: 'color:var(--blue);font-weight:500', onclick: () => syncNow().then(() => toast(state.sync.status === 'ok' ? 'Синхронізовано' : (state.sync.error || 'Немає звʼязку'))) }, 'Синхронізувати зараз')),
-    h('h2', { class: 'subtitle' }, 'Категорії'),
-    h('div', { class: 'card' }, h('div', { class: 'muted', style: 'font-size:14px;margin-bottom:8px' }, 'Порядок у списку категорій'), sortSeg),
-    h('h2', { class: 'subtitle' }, 'Пристрої'),
-    h('div', { class: 'rows' },
-      h('button', { class: 'rowline', onclick: copyLink }, h('span', null, 'Посилання для іншого пристрою'), icon('chev')),
-      h('button', { class: 'rowline', style: 'color:var(--red)', onclick: disconnect }, 'Відключити цей пристрій')),
-    h('p', { class: 'hint' }, 'Посилання містить ключ доступу. Надсилайте його лише собі або членам сімʼї.'),
-    h('p', { class: 'hint', style: 'margin-top:24px;text-align:center' }, 'Фінанси ' + VERSION));
+    sec('Вигляд',
+      themeSeg,
+      linkRow('Шрифт', fontById(p.font).label, null, { href: '#/settings/fonts' }),
+      toggleRow('Жирні цифри', !!p.boldNums, v => pref('boldNums', v)),
+      toggleRow('Жирний символ валюти', !!p.boldCur, v => pref('boldCur', v)),
+      toggleRow('Підписи в нижній панелі', p.tabLabels !== false, v => pref('tabLabels', v))),
+    sec('Введення й категорії',
+      toggleRow('Ряд частих категорій', !!p.quickRow, v => pref('quickRow', v)),
+      linkRow('Порядок категорій', sortLabel, () => choose('Порядок категорій', SORTS.map(([id, label]) => ({ id, label })), p.catSort || 'manual', v => pref('catSort', v))),
+      linkRow('Категорії витрат', String(categories('expense').length), null, { href: '#/settings/categories/expense' }),
+      linkRow('Категорії доходів', String(categories('income').length), null, { href: '#/settings/categories/income' })),
+    sec('Безпека й синхронізація',
+      toggleRow('Вхід за PIN-кодом', !!p.pinHash, v => (v ? enablePin() : disablePin())),
+      linkRow('Google Таблиця', syncVal, () => syncNow().then(() => toast(state.sync.status === 'ok' ? 'Синхронізовано' : (state.sync.error || 'Немає звʼязку')))),
+      linkRow('Підключити інший пристрій', '', copyLink)),
+    s.error ? h('p', { class: 'hint neg', style: 'margin-top:-8px' }, s.error) : null,
+    h('p', { class: 'hint', style: 'margin-top:-8px' }, 'PIN-код діє лише на цьому пристрої. Посилання для іншого пристрою містить ключ доступу — надсилайте його лише собі або членам сімʼї.'),
+    h('div', { class: 'group' }, h('button', { class: 'row', style: 'color:var(--neg)', onclick: disconnect }, 'Відключити цей пристрій')),
+    h('p', { class: 'hint', style: 'text-align:center' }, 'Фінанси ' + VERSION));
 }
