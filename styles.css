@@ -382,6 +382,42 @@ a { color: inherit; text-decoration: none; }
 /* підключення */
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; font-size: 13px; color: var(--tx2); }
 
+/* 0.4: пошук записів, підказки, капітал, порівняння зі звичним місяцем */
+.topbar-r { display: flex; align-items: center; gap: 2px; }
+.topbar-r .icon-btn { width: 36px; height: 36px; margin-right: -8px; }
+.topbar-r .icon-btn svg { width: 19px; height: 19px; }
+.chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: -4px -16px 0; padding: 0 16px; }
+.chips::-webkit-scrollbar { display: none; }
+.chips .chip svg { width: 12px; height: 12px; color: var(--tx2); }
+.chips .chip[aria-pressed="true"] { background: var(--sf2); }
+.chips .chip.reset { color: var(--tx2); border-color: transparent; background: transparent; padding-left: 6px; }
+.rec-sum { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -4px 4px 0; font-size: 13px; color: var(--tx2); }
+.rec-sum b { font-weight: var(--nw); color: var(--tx); font-variant-numeric: tabular-nums; }
+.rec-sum b.pos { color: var(--pos); }
+.pick-row.kid { padding-left: 30px; }
+.pick-row.kid .e { font-size: 16px; }
+.hints { padding: 0 0 6px; }
+.hint-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 16px; width: 100%; text-align: left; }
+.hint-row + .hint-row { border-top: 1px solid var(--bd); }
+.hint-row:active { background: var(--sf2); }
+.hint-row .emo { font-size: 20px; text-align: center; }
+.hint-row .tx { font-size: 14px; line-height: 1.35; }
+.hint-row .tx small { display: block; font-size: 12px; color: var(--tx2); margin-top: 1px; }
+.hint-row .amt { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hero .line .vs b { font-weight: var(--nw); }
+.rank .delta { width: auto; min-width: 64px; white-space: nowrap; }
+.rank .delta.pos { color: var(--pos); }
+.rank .delta.muted { color: var(--tx3); }
+.rank.live .bot .bar { background: var(--track); }
+.rank .kid { width: 100%; text-align: left; border-radius: 6px; }
+.rank .kid:active { background: var(--sf2); }
+.cap-sel { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 12px; font-size: 14px; color: var(--tx2); font-variant-numeric: tabular-nums; }
+.cap-sel b { font-size: 17px; font-weight: var(--nw); color: var(--tx); }
+.cap-svg { display: block; width: 100%; height: auto; margin-top: 12px; cursor: pointer; overflow: visible; }
+.cap-labels { display: grid; gap: 2px; margin-top: 6px; }
+.cap-labels button { font-size: 12px; color: var(--tx2); padding: 4px 0; border-radius: 6px; text-align: center; }
+.cap-labels button.on { color: var(--tx); font-weight: 600; }
+
 #toast { position: fixed; left: 50%; bottom: calc(var(--safe-bottom) + 100px); transform: translateX(-50%) translateY(16px); background: var(--tx); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 95; max-width: 90vw; text-align: center; }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 

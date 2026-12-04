@@ -8,7 +8,7 @@ import { toggleRow, linkRow } from './common.js';
 import { toast, ask, choose } from '../ui.js';
 import { enablePin, disablePin } from './lock.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 const SORTS = [['manual', 'Вручну'], ['popular', 'Популярні'], ['alpha', 'А–Я']];
 
 function ago(ts) {

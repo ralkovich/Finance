@@ -3,6 +3,9 @@ import { h, icon, money, fmtNum, monthOf, todayStr, monthTitle, addMonths, MONTH
 import { state, setPref, emit, txAll, uahOf, expenseByTop, monthTotals, monthsWithData, latestRate, latestExchangeDate, cat, kidsOf } from '../store.js';
 import { colorOf, REST_COLOR } from '../theme.js';
 import { syncChip, sel, openMonthSheet, openYearSheet, plural } from './common.js';
+import { spendIndex, vsAverage, pickTop, avgBadge, trendHints } from '../insights.js';
+import { openRecords } from './records.js';
+import { hintRow } from './home.js';
 
 const SHORT = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
 const LETTER = ['С', 'Л', 'Б', 'К', 'Т', 'Ч', 'Л', 'С', 'В', 'Ж', 'Л', 'Г'];
@@ -56,7 +59,16 @@ export function renderAnalytics() {
     h('div', { class: 'tiles', role: 'tablist', 'aria-label': 'Вид аналітики' }, VIEWS.map(([id, label, ic]) =>
       h('button', { class: 'tile', role: 'tab', 'aria-selected': an.view === id ? 'true' : 'false', onclick: () => setAn({ view: id }) }, icon(ic), h('span', null, label)))),
     h('section', { class: 'card chart-card', role: 'tabpanel', style: 'margin-top:16px' }, (views[an.view] || ring)(ctx)),
+    isYear ? null : hintsCard(month),
     usd ? h('p', { class: 'hint' }, 'Курс ' + fmtNum(rate, { decimals: 2 }) + ' — з останнього обміну' + (latestExchangeDate() ? ' (' + latestExchangeDate().split('-').reverse().join('.') + ')' : '') + '. Новий обмін одразу перерахує суми.') : null);
+}
+
+function hintsCard(month) {
+  const hints = trendHints(month, 6);
+  if (!hints.length) return null;
+  return h('section', { class: 'card hints', style: 'margin-top:16px' },
+    h('div', { class: 'card-head' }, h('h2', null, 'Що помітно'), h('span', { class: 'muted', style: 'font-size:13px' }, 'проти звичного місяця')),
+    hints.map(hintRow));
 }
 
 function emptyNote(text) { return h('div', { class: 'empty', style: 'padding:28px 8px 12px' }, text); }
@@ -70,41 +82,39 @@ const groupName = id => { const c = cat(id); return c ? c.name : 'Без кат�
 const groupLabel = id => { const c = cat(id); return c ? (c.emoji ? c.emoji + ' ' : '') + c.name : 'Без категорії'; };
 
 // ── Рейтинг ──
+// Поточний місяць: смужка — скільки вже витрачено від звичного місяця (до 100%), понад 2× — «у N разів».
+// Минулі місяці: зміна до середнього за 12 місяців, понад +300% — «×N». Рідкісні категорії — «нерегулярна».
 function rank(x) {
   const { rows, total } = sortedGroups(x.months);
+  const live = !x.isYear && x.month === x.current;
   const head = [h('h2', null, 'Рейтинг категорій'),
-    h('div', { class: 'cap' }, x.name + (x.isYear ? ', частка кожної групи' : (x.month === x.current ? ' і зміна до середнього темпу' : ' і зміна до середнього')) + x.curNote)];
+    h('div', { class: 'cap' }, x.name + (x.isYear ? ', частка кожної групи' : live ? ': смужка — скільки вже витрачено від звичного місяця' : ' і зміна до середнього за 12 місяців') + x.curNote)];
   if (!rows.length) return [head, emptyNote('За цей період витрат немає.')];
-  // середнє за попередні місяці з даними (до 12); для поточного місяця — на цю дату
-  let avgOf = () => 0;
-  if (!x.isYear) {
-    const prev = monthsWithData().filter(m => m < x.month).slice(-12).filter(m => monthTotals(m).expense > 0);
-    const prevBy = prev.map(m => expenseByTop([m]));
-    let k = 1;
-    if (x.month === x.current) { const d = new Date(); k = d.getDate() / new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); }
-    avgOf = id => (prev.length ? prevBy.reduce((s, b) => s + (b[id] || 0), 0) / prev.length * k : 0);
-  }
+  const idx = x.isYear ? null : spendIndex();
   const byCat = {};
   const set = new Set(x.months);
   txAll().forEach(t => { if (t.type === 'expense' && set.has(t.month)) byCat[t.category] = (byCat[t.category] || 0) + uahOf(t); });
   const max = rows[0][1];
+  const period = x.isYear ? x.year : x.month;
   return [head, h('div', { style: 'margin-top:8px' }, rows.map(([id, v]) => {
     const c = cat(id);
-    let delta = pct(v / total), cls = '';
+    let delta = pct(v / total), cls = '', fill = v / max, title = null, track = false;
     if (!x.isYear) {
-      const avg = avgOf(id);
-      if (avg > 0) { const ch = v / avg - 1; delta = signPct(ch); cls = ch > 0.25 ? 'neg' : ''; } else delta = 'нова';
+      const b = avgBadge(vsAverage(idx, x.month, pickTop(id)), live);
+      delta = b ? b.short : ''; cls = b ? b.cls : ''; title = b ? b.long : null;
+      if (live) { fill = b && b.fill != null ? b.fill : 0; track = true; }
     }
     const kids = c ? kidsOf(id).map(k => [k, byCat[k.id] || 0]).filter(([, a]) => a > 0.004).sort((a, b) => b[1] - a[1]) : [];
-    if (c && byCat[id] > 0.004 && kids.length) kids.push([{ name: 'Без підкатегорії', emoji: '' }, byCat[id]]);
+    if (c && byCat[id] > 0.004 && kids.length) kids.push([{ id, name: 'Без підкатегорії', emoji: '' }, byCat[id]]);
     const open = expanded.has(id);
-    return h('div', { class: 'rank' },
-      h('button', { class: 'rank-btn', 'aria-expanded': kids.length ? (open ? 'true' : 'false') : null, onclick: kids.length ? () => { if (open) expanded.delete(id); else expanded.add(id); emit(); } : null },
+    return h('div', { class: 'rank' + (track ? ' live' : '') },
+      h('button', { class: 'rank-btn', 'aria-expanded': kids.length ? (open ? 'true' : 'false') : null, 'aria-label': groupName(id) + (title ? ', ' + title : ''),
+        onclick: kids.length ? () => { if (open) expanded.delete(id); else expanded.add(id); emit(); } : () => openRecords({ cat: id, period, type: 'expense' }, '#/analytics') },
         h('span', { class: 'top' }, h('span', { class: 'nm' }, groupLabel(id)), h('span', { class: 'amt' }, x.m(v))),
         h('span', { class: 'bot' },
-          h('span', { class: 'bar' }, h('i', { style: 'width:' + Math.max(2, Math.round(v / max * 100)) + '%;background:' + colorOf(c) })),
-          h('span', { class: 'delta ' + cls }, delta))),
-      open ? h('div', { class: 'kids' }, kids.map(([k, a]) => h('div', { class: 'kid' },
+          h('span', { class: 'bar' }, h('i', { style: 'width:' + (fill > 0 ? Math.max(2, Math.round(fill * 100)) : 0) + '%;background:' + colorOf(c) })),
+          h('span', { class: 'delta ' + cls, title }, delta))),
+      open ? h('div', { class: 'kids' }, kids.map(([k, a]) => h('button', { class: 'kid', onclick: () => openRecords({ cat: k.id, period, type: 'expense' }, '#/analytics'), 'aria-label': k.name + ': усі записи' },
         h('span', { class: 'nm' }, (k.emoji ? k.emoji + ' ' : '') + k.name), h('span', { class: 'pc' }, pct(a / v)), h('span', { class: 'am' }, x.m(a))))) : null);
   }))];
 }

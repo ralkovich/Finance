@@ -8,6 +8,8 @@ import { renderSettings } from './views/settings.js';
 import { renderAnalytics } from './views/analytics.js';
 import { renderCategories, renderCategoryEdit, resetCategoryDraft } from './views/categories.js';
 import { renderFonts } from './views/fonts.js';
+import { renderRecords } from './views/records.js';
+import { renderAccountEdit, resetAccountDraft } from './views/accounts.js';
 import { renderConnect, readConnectLink } from './views/connect.js';
 import { openEntry } from './views/entry.js';
 import { needsUnlock, showLock, watchLock } from './views/lock.js';
@@ -59,7 +61,9 @@ export function render() {
     const parts = (location.hash || '#/').replace(/^#\/?/, '').split('/').map(decodeURIComponent);
     const page = parts[0] || 'home';
     let view, active = page;
-    if (page === 'money') view = renderMoney(parts[1] || null);
+    if (page === 'money' && parts[1] === 'account') view = renderAccountEdit(parts[2] || 'new');
+    else if (page === 'money') view = renderMoney(parts[1] || null);
+    else if (page === 'records') { view = renderRecords(); active = 'home'; }
     else if (page === 'analytics') view = renderAnalytics();
     else if (page === 'settings') {
       if (parts[1] === 'fonts') view = renderFonts();
@@ -68,6 +72,7 @@ export function render() {
       else view = renderSettings();
     } else { view = renderHome(); active = 'home'; }
     if (!(page === 'settings' && parts[1] === 'category')) resetCategoryDraft();
+    if (!(page === 'money' && parts[1] === 'account')) resetAccountDraft();
     app.replaceChildren(view, tabbar(active));
     window.scrollTo(0, y);
   });

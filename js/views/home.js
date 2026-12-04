@@ -1,9 +1,11 @@
 // Головна: сума за місяць, найбільші категорії, записи по днях.
 import { h, icon, money, monthOf, todayStr, monthTitle, dayLabel } from '../util.js';
-import { state, monthTotals, txOfMonth, uahOf, emit, expenseByTop, averageBefore, cat, setPref } from '../store.js';
+import { state, monthTotals, txOfMonth, uahOf, emit, expenseByTop, cat, setPref } from '../store.js';
+import { spendIndex, vsAverage, pickTotal, avgBadge, trendHints } from '../insights.js';
 import { colorOf } from '../theme.js';
 import { syncChip, txItem, sel, openMonthSheet, plural } from './common.js';
 import { openEntry } from './entry.js';
+import { openRecords } from './records.js';
 
 let showImported = false;
 const isImportAgg = x => x.source === 'import' && /^(Перенесено з таблиці|Залишок на момент переносу)/.test(x.note || '');
@@ -21,24 +23,37 @@ export function renderHome() {
     h('button', { class: 'title-btn', 'aria-label': 'Обрати місяць, зараз ' + monthTitle(month),
       onclick: () => openMonthSheet(month, m => { sel.month = m; showImported = false; window.scrollTo(0, 0); emit(); }) },
       monthTitle(month), icon('down2')),
-    syncChip());
+    h('div', { class: 'topbar-r' }, syncChip(),
+      h('button', { class: 'icon-btn', 'aria-label': 'Пошук по записах', onclick: () => openRecords({}, '#/') }, icon('search'))));
 
-  return h('main', { class: 'screen stack' }, head, hero(month, current, t), topCard(month, t), days(month, current, regular), importedBlock(imported),
-    !list.length && month !== current ? h('div', { class: 'empty' }, h('strong', null, 'Записів немає'), 'За цей місяць даних немає.') : null);
+  return h('main', { class: 'screen stack' }, head, hero(month, current, t), topCard(month, t), hintsCard(month), days(month, current, regular), importedBlock(imported),
+    !list.length && month !== current ? h('div', { class: 'empty' }, h('strong', null, 'Записів немає'), 'За цей місяць даних немає.') : null,
+    h('button', { class: 'btn', onclick: () => openRecords({ period: month }, '#/') }, icon('search'), 'Усі записи й пошук'));
 }
 
+/** Дві найпомітніші підказки місяця; решта — в аналітиці. */
+function hintsCard(month) {
+  const hints = trendHints(month, 2);
+  if (!hints.length) return null;
+  return h('section', { class: 'card hints' },
+    h('div', { class: 'card-head' }, h('h2', null, 'Що помітно'), h('a', { href: '#/analytics', onclick: goRank }, 'Аналітика')),
+    hints.map(hintRow));
+}
+export function hintRow(x) {
+  return h('button', { class: 'hint-row', onclick: () => openRecords({ cat: x.catId, period: sel.month }, location.hash || '#/') },
+    h('span', { class: 'emo', 'aria-hidden': 'true' }, x.emoji),
+    h('span', { class: 'tx' }, x.text, x.sub ? h('small', null, x.sub) : null),
+    h('span', { class: 'amt ' + x.cls }, money(Math.abs(x.diff), 'UAH', { decimals: 0, sign: x.diff > 0 ? '+' : '−' })));
+}
+const goRank = () => { state.prefs.an = Object.assign({}, state.prefs.an, { view: 'rank', period: 'month' }); setPref('an', state.prefs.an); };
+
 function hero(month, current, t) {
-  // для поточного місяця порівнюємо з середнім на цю дату, для минулих — з повним середнім
-  let avg = averageBefore(month);
-  let avgLabel = 'до середнього';
-  if (month === current && avg > 0) {
-    const d = new Date();
-    const days = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-    avg = avg * d.getDate() / days;
-    avgLabel = 'до звичного темпу';
-  }
-  const ch = avg > 0 && t.expense > 0 ? t.expense / avg - 1 : null;
-  const chCls = ch == null ? '' : ch > 0.05 ? 'neg' : ch < -0.05 ? 'pos' : 'muted';
+  // поточний місяць: скільки вже від звичного місяця; минулі — зміна до середнього за 12 місяців
+  const live = month === current;
+  const cmp = vsAverage(spendIndex(), month, pickTotal);
+  const b = t.expense > 0 ? avgBadge(cmp, live, { total: true }) : null;
+  const r = cmp.ratio;
+  const chCls = !b ? '' : live ? (r > 1 ? 'neg' : 'muted') : r - 1 > 0.05 ? 'neg' : r - 1 < -0.05 ? 'pos' : 'muted';
   const diff = t.income - t.expense;
   const over = diff < 0;
   const share = t.income > 0 ? t.expense / t.income : null;
@@ -46,7 +61,7 @@ function hero(month, current, t) {
     h('div', { class: 'label' }, 'Витрачено за місяць'),
     h('div', { class: 'big' + (Math.round(t.expense) >= 10000000 ? ' long' : '') }, money(t.expense, 'UAH', { decimals: 0, dim: true })),
     h('div', { class: 'line' },
-      ch != null ? h('span', { class: chCls }, h('b', { class: 'num', style: 'color:inherit' }, (ch >= 0 ? '+' : '−') + pct(Math.abs(ch))), ' ' + avgLabel) : null,
+      b ? h('span', { class: 'vs ' + chCls }, h('b', { class: 'num', style: 'color:inherit' }, b.short), b.long.slice(b.short.length)) : null,
       h('span', null, 'Дохід ', h('b', null, money(t.income, 'UAH', { decimals: 0 })))),
     share != null ? h('div', { class: 'bar', role: 'img', 'aria-label': 'Витрати — ' + pct(share) + ' від доходу' },
       h('i', { style: 'width:' + Math.min(100, Math.round(share * 100)) + '%;background:' + (over ? 'var(--neg)' : 'var(--hl)') })) : null,
@@ -60,7 +75,7 @@ function topCard(month, t) {
   const rows = Object.entries(by).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 4);
   if (!rows.length) return null;
   const max = rows[0][1];
-  const goAll = () => { state.prefs.an = Object.assign({}, state.prefs.an, { view: 'rank', period: 'month' }); setPref('an', state.prefs.an); };
+  const goAll = goRank;
   return h('section', { class: 'card', style: 'padding:4px 0 6px' },
     h('div', { class: 'card-head' }, h('h2', null, 'Найбільші витрати'), h('a', { href: '#/analytics', onclick: goAll }, 'Усі категорії')),
     rows.map(([id, v]) => {
