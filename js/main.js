@@ -13,6 +13,8 @@ import { renderAccountEdit, resetAccountDraft } from './views/accounts.js';
 import { renderConnect, readConnectLink } from './views/connect.js';
 import { openEntry } from './views/entry.js';
 import { needsUnlock, showLock, watchLock } from './views/lock.js';
+import { renderHomeSettings } from './views/widgets.js';
+import { showProfilePick } from './views/profile.js';
 
 load();
 applyPrefs();
@@ -67,6 +69,7 @@ export function render() {
     else if (page === 'analytics') view = renderAnalytics();
     else if (page === 'settings') {
       if (parts[1] === 'fonts') view = renderFonts();
+      else if (parts[1] === 'home') view = renderHomeSettings();
       else if (parts[1] === 'categories') view = renderCategories(parts[2] === 'income' ? 'income' : 'expense');
       else if (parts[1] === 'category') view = renderCategoryEdit(parts[2], parts[3], parts[4]);
       else view = renderSettings();
@@ -75,6 +78,7 @@ export function render() {
     if (!(page === 'money' && parts[1] === 'account')) resetAccountDraft();
     app.replaceChildren(view, tabbar(active));
     window.scrollTo(0, y);
+    if (!state.prefs.profile) showProfilePick();
   });
 }
 

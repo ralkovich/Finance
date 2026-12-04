@@ -1,5 +1,5 @@
 // Синхронізація з Apps Script: одна POST-відправка = зміни туди + нове звідти.
-import { state, save, emit } from './store.js';
+import { state, save, emit, applyProfile } from './store.js';
 
 let running = null;
 let timer = null;
@@ -99,6 +99,9 @@ async function once() {
     });
   });
   state.cursor = Math.max(state.cursor || 0, Number(data.cursor) || 0);
+  // старий Code.gs (до 0.5) не знає листа «Налаштування» — профіль тоді живе лише на пристрої
+  state.sync.noSettings = !('settings' in tables);
+  applyProfile(!state.sync.noSettings);
   save(true);
   setStatus(state.outbox.length ? 'pending' : 'ok');
   if (state.outbox.length) again = true;

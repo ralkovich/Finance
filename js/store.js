@@ -2,20 +2,22 @@
 import { round2, monthOf, todayStr } from './util.js';
 
 const KEY = 'fin.v1';
-const TABLES = ['tx', 'categories', 'accounts', 'rates'];
+const TABLES = ['tx', 'categories', 'accounts', 'rates', 'settings'];
 const listeners = new Set();
 
 export const state = {
   config: null,         // {url, token}
   cursor: 0,
-  tables: { tx: {}, categories: {}, accounts: {}, rates: {} },
+  tables: { tx: {}, categories: {}, accounts: {}, rates: {}, settings: {} },
   outbox: [],           // [{table, row}]
   prefs: {
     catSort: 'manual', lastAccount: {}, lastRate: null,
     theme: 'system', font: 'Verdana', boldNums: false, boldCur: false, tabLabels: true, quickRow: false,
     pinHash: '', an: { view: 'ring', period: 'month', cur: 'UAH' },
+    catView: 'list', widgets: null, hideAmounts: false,
+    profile: '', profileTs: 0,
   },
-  sync: { status: 'idle', error: '', last: 0 },
+  sync: { status: 'idle', error: '', last: 0, noSettings: false },
 };
 
 export function load() {
@@ -69,7 +71,64 @@ export function remove(table, id) {
   const row = state.tables[table][id];
   if (row) put(table, Object.assign({}, row, { deleted: 1 }));
 }
-export function setPref(k, v) { state.prefs[k] = v; save(); }
+export function setPref(k, v) {
+  state.prefs[k] = v;
+  save();
+  if (SYNCED_PREFS.includes(k)) queueProfile();
+}
+
+// ───── профілі: налаштування людини живуть у таблиці (лист «Налаштування»), PIN і «Сховати суми» — лише на пристрої ─────
+export const PROFILES = [{ id: 'kyrylo', name: 'Кирило' }, { id: 'olena', name: 'Олена' }];
+export const SYNCED_PREFS = ['theme', 'font', 'boldNums', 'boldCur', 'tabLabels', 'quickRow', 'catSort', 'catView', 'an', 'widgets'];
+export const profileOf = id => PROFILES.find(p => p.id === id) || null;
+
+let profTimer = null;
+function queueProfile() {
+  if (!state.prefs.profile) return;
+  clearTimeout(profTimer);
+  profTimer = setTimeout(pushProfile, 700);
+}
+/** Відправити налаштування поточного профілю в таблицю. */
+export function pushProfile() {
+  clearTimeout(profTimer);
+  profTimer = null;
+  const id = state.prefs.profile;
+  if (!id) return;
+  const prefs = {};
+  SYNCED_PREFS.forEach(k => { if (state.prefs[k] !== undefined) prefs[k] = state.prefs[k]; });
+  const p = profileOf(id);
+  put('settings', { id, name: p ? p.name : id, prefs: JSON.stringify(prefs), deleted: 0 });
+}
+/** Обрати профіль на цьому пристрої. Налаштування з таблиці підтягнуться після синхронізації. */
+export function chooseProfile(id) {
+  state.prefs.profile = id;
+  state.prefs.profileTs = 0;
+  save(true);
+  if (applyProfile(true)) emit();
+}
+/**
+ * Після синхронізації: у таблиці новіші налаштування профілю — застосувати;
+ * профілю в таблиці ще немає — записати туди налаштування цього пристрою. Повертає true, якщо щось змінилось.
+ */
+export function applyProfile(serverHasSettings) {
+  const id = state.prefs.profile;
+  if (!id || !serverHasSettings) return false;
+  // локальна зміна ще чекає відправки — не затирати її старішою версією з таблиці
+  if (profTimer) return false;
+  if (state.outbox.some(op => op.table === 'settings' && op.row.id === id)) return false;
+  const row = state.tables.settings[id];
+  if (!row || !row.ts) {
+    if (state.cursor) pushProfile();
+    return false;
+  }
+  if (row.ts <= (state.prefs.profileTs || 0)) return false;
+  let p;
+  try { p = JSON.parse(row.prefs || '{}'); } catch (e) { return false; }
+  SYNCED_PREFS.forEach(k => { if (p && k in p) state.prefs[k] = p[k]; });
+  state.prefs.profileTs = row.ts;
+  save();
+  return true;
+}
 
 // ───── вибірки ─────
 

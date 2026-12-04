@@ -1,6 +1,7 @@
 // Налаштування: вигляд, введення й категорії, безпека й синхронізація.
 import { h, icon } from '../util.js';
-import { state, emit, setPref, pendingCount, categories } from '../store.js';
+import { state, emit, setPref, pendingCount, categories, profileOf } from '../store.js';
+import { switchProfile, avatar } from './profile.js';
 import { syncNow } from '../sync.js';
 import { makeConnectLink } from './connect.js';
 import { fontById } from '../theme.js';
@@ -8,7 +9,7 @@ import { toggleRow, linkRow } from './common.js';
 import { toast, ask, choose } from '../ui.js';
 import { enablePin, disablePin } from './lock.js';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 const SORTS = [['manual', 'Вручну'], ['popular', 'Популярні'], ['alpha', 'А–Я']];
 
 function ago(ts) {
@@ -49,8 +50,16 @@ export function renderSettings() {
   const syncVal = s.status === 'error' ? 'помилка' : s.status === 'offline' ? 'офлайн' : n ? 'не відправлено: ' + n : ago(s.last);
   const sortLabel = (SORTS.find(x => x[0] === p.catSort) || SORTS[0])[1];
 
+  const prof = profileOf(p.profile);
   return h('main', { class: 'screen stack' },
     h('div', { class: 'topbar' }, h('h1', { class: 'title' }, 'Налаштування')),
+    sec('Профіль',
+      h('button', { class: 'row', onclick: switchProfile }, h('span', { class: 'row-prof' }, avatar(prof), prof ? prof.name : 'Не обрано'),
+        h('span', { class: 'val' }, 'Змінити', icon('chev'))),
+      linkRow('Головна: віджети', '', null, { href: '#/settings/home' })),
+    h('p', { class: 'hint', style: 'margin-top:-8px' }, s.noSettings
+      ? 'Таблиця ще на старій версії скрипта: налаштування профілю поки живуть лише на цьому пристрої. Оновіть Code.gs (Extensions → Apps Script → Deploy → Manage deployments → New version).'
+      : 'Тема, шрифт, віджети головної й порядок категорій зберігаються в таблиці для профілю — на іншому пристрої вони підтягнуться самі.'),
     sec('Вигляд',
       themeSeg,
       linkRow('Шрифт', fontById(p.font).label, null, { href: '#/settings/fonts' }),
@@ -64,10 +73,11 @@ export function renderSettings() {
       linkRow('Категорії доходів', String(categories('income').length), null, { href: '#/settings/categories/income' })),
     sec('Безпека й синхронізація',
       toggleRow('Вхід за PIN-кодом', !!p.pinHash, v => (v ? enablePin() : disablePin())),
+      toggleRow('Сховати суми', !!p.hideAmounts, v => { pref('hideAmounts', v); }),
       linkRow('Google Таблиця', syncVal, () => syncNow().then(() => toast(state.sync.status === 'ok' ? 'Синхронізовано' : (state.sync.error || 'Немає звʼязку')))),
       linkRow('Підключити інший пристрій', '', copyLink)),
     s.error ? h('p', { class: 'hint neg', style: 'margin-top:-8px' }, s.error) : null,
-    h('p', { class: 'hint', style: 'margin-top:-8px' }, 'PIN-код діє лише на цьому пристрої. Посилання для іншого пристрою містить ключ доступу — надсилайте його лише собі або членам сімʼї.'),
+    h('p', { class: 'hint', style: 'margin-top:-8px' }, 'PIN-код і «Сховати суми» діють лише на цьому пристрої. «Сховати суми» — для показу застосунку іншим: замість сум буде X XXX ₴, графіки й відсотки лишаються; швидко — довге натискання на суму на головній. Посилання для іншого пристрою містить ключ доступу — надсилайте його лише собі або членам сімʼї.'),
     h('div', { class: 'group' }, h('button', { class: 'row', style: 'color:var(--neg)', onclick: disconnect }, 'Відключити цей пристрій')),
     h('p', { class: 'hint', style: 'text-align:center' }, 'Фінанси ' + VERSION));
 }

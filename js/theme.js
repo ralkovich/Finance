@@ -1,5 +1,6 @@
 // Тема, шрифт, жирність цифр і кольори категорій — налаштування цього пристрою.
 import { state } from './store.js';
+import { privacy } from './util.js';
 
 export const FONTS = [
   { id: 'Verdana', label: 'Verdana', stack: 'Verdana, Geneva, sans-serif' },
@@ -41,6 +42,8 @@ export function applyPrefs() {
   root.style.setProperty('--ff', f.stack);
   root.style.setProperty('--nw', p.boldNums ? '700' : '400');
   root.style.setProperty('--cw', p.boldCur ? '700' : '400');
+  privacy.on = !!p.hideAmounts;
+  root.classList.toggle('masked', privacy.on);
   let meta = document.querySelector('meta[name="theme-color"]:not([media])');
   if (!meta) { meta = document.createElement('meta'); meta.name = 'theme-color'; document.head.append(meta); }
   meta.content = theme === 'light' ? '#F4F4F1' : '#000000';

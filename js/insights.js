@@ -1,5 +1,5 @@
 // Порівняння зі звичним місяцем, підказки-тренди, капітал по місяцях.
-import { addMonths, fmtNum, monthOf, todayStr } from './util.js';
+import { addMonths, fmtNum, fmtMoney, monthOf, todayStr } from './util.js';
 import { txAll, uahOf, topOf, cat, accounts, isFlow, latestRate, kidsOf } from './store.js';
 
 const WINDOW = 12;     // скільки попередніх місяців беремо для середнього
@@ -91,7 +91,7 @@ export function trendHints(month, limit = 5) {
       if (r - 1 > 3) text = name + ' у ' + times(r) + ' більше за середнє';
       else if (r > 1) text = name + ' на ' + pct(r - 1) + ' вище середнього';
       else if (cmp.value > 0) text = name + ' на ' + pct(1 - r) + ' нижче середнього';
-      else text = name + ': цього місяця нічого (зазвичай ' + fmtNum(Math.round(cmp.avg)) + ' ₴)';
+      else text = name + ': цього місяця нічого (зазвичай ' + fmtMoney(Math.round(cmp.avg), 'UAH', { decimals: 0 }) + ')';
     }
     out.push({ catId: c.id, emoji: c.emoji || '🧾', text, sub: parentName || '', diff, cls: diff > 0 ? 'neg' : 'pos', top: !c.parent, parent: c.parent || '' });
   };

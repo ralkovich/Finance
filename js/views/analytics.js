@@ -5,7 +5,6 @@ import { colorOf, REST_COLOR } from '../theme.js';
 import { syncChip, sel, openMonthSheet, openYearSheet, plural } from './common.js';
 import { spendIndex, vsAverage, pickTop, avgBadge, trendHints } from '../insights.js';
 import { openRecords } from './records.js';
-import { hintRow } from './home.js';
 
 const SHORT = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
 const LETTER = ['С', 'Л', 'Б', 'К', 'Т', 'Ч', 'Л', 'С', 'В', 'Ж', 'Л', 'Г'];
@@ -68,7 +67,14 @@ function hintsCard(month) {
   if (!hints.length) return null;
   return h('section', { class: 'card hints', style: 'margin-top:16px' },
     h('div', { class: 'card-head' }, h('h2', null, 'Що помітно'), h('span', { class: 'muted', style: 'font-size:13px' }, 'проти звичного місяця')),
-    hints.map(hintRow));
+    hints.map(x => hintRow(x, month)));
+}
+
+function hintRow(x, month) {
+  return h('button', { class: 'hint-row', onclick: () => openRecords({ cat: x.catId, period: month || '' }, location.hash || '#/analytics') },
+    h('span', { class: 'emo', 'aria-hidden': 'true' }, x.emoji),
+    h('span', { class: 'tx' }, x.text, x.sub ? h('small', null, x.sub) : null),
+    h('span', { class: 'amt ' + x.cls }, money(Math.abs(x.diff), 'UAH', { decimals: 0, sign: x.diff > 0 ? '+' : '−' })));
 }
 
 function emptyNote(text) { return h('div', { class: 'empty', style: 'padding:28px 8px 12px' }, text); }
@@ -124,7 +130,7 @@ function ring(x) {
   const { rows, total } = sortedGroups(x.months);
   const head = [h('h2', null, 'Структура витрат'), h('div', { class: 'cap' }, x.name + ', частка кожної групи' + x.curNote)];
   if (!rows.length) return [head, emptyNote('За цей період витрат немає.')];
-  let segs = rows.map(([id, v]) => ({ label: groupName(id), v, color: colorOf(cat(id)) }));
+  let segs = rows.map(([id, v]) => ({ id, label: groupName(id), v, color: colorOf(cat(id)) }));
   if (segs.length > 7) {
     const rest = segs.slice(6);
     segs = segs.slice(0, 6).concat([{ label: 'Решта ' + rest.length + ' ' + plural(rest.length, 'група', 'групи', 'груп'), v: rest.reduce((s, r) => s + r.v, 0), color: REST_COLOR() }]);
@@ -149,7 +155,9 @@ function ring(x) {
   return [head,
     h('div', { class: 'ring-wrap' }, svg,
       h('div', { class: 'ring-mid' }, h('div', { class: 'v' }, x.m(total, { dim: true })), h('div', { class: 'l' }, 'витрачено'))),
-    segs.map(s => h('div', { class: 'legend' },
+    // 0.5: група в легенді клікабельна — відкриває «Усі записи» з цією групою за період
+    segs.map(s => h(s.id ? 'button' : 'div', { class: 'legend' + (s.id ? ' tap' : ''),
+      onclick: s.id ? () => openRecords({ cat: s.id === '_none' ? '' : s.id, period: x.isYear ? x.year : x.month }, '#/analytics') : null },
       h('span', { class: 'sw', style: 'background:' + s.color, 'aria-hidden': 'true' }),
       h('span', { class: 'nm' }, s.label), h('span', { class: 'pc' }, pct(s.v / total)), h('span', { class: 'am' }, x.m(s.v))))];
 }

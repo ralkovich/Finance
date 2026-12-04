@@ -50,8 +50,9 @@ export function amountNode(t) {
   return { node: money(v, cur, { sign: v > 0 ? '+' : '' }), cls: v > 0 ? 'pos' : '' };
 }
 
-export function txItem(t, onClick) {
+export function txItem(t, onClick, prefix) {
   const d = describe(t);
+  if (prefix) d.sub = d.sub ? prefix + ' · ' + d.sub : prefix;
   const a = amountNode(t);
   return h('button', { class: 'item', onclick: onClick },
     h('span', { class: 'emo', 'aria-hidden': 'true' }, d.emoji),

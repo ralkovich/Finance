@@ -69,17 +69,22 @@ export function fmtNum(v, { decimals } = {}) {
   const [i, f] = Math.abs(n).toFixed(d).split('.');
   return (n < 0 ? '−' : '') + i.replace(/\B(?=(\d{3})+(?!\d))/g, NBSP) + (f ? ',' + f : '');
 }
+/** Режим «Сховати суми»: замість цифр — «X XXX». Вмикається в налаштуваннях або довгим натисканням на суму на головній. */
+export const privacy = { on: false };
+const MASK = 'X' + NBSP + 'XXX';
+const hidden = opts => privacy.on && !(opts && opts.show);
+
 export function fmtMoney(v, cur = 'UAH', opts) {
-  const s = fmtNum(v, opts);
+  const s = hidden(opts) ? ((Number(v) || 0) < 0 ? '−' : '') + MASK : fmtNum(v, opts);
   if (cur === 'USD') return s.startsWith('−') ? '−$' + s.slice(1) : '$' + s;
   return s + NBSP + '₴';
 }
 export const curSign = cur => (cur === 'USD' ? '$' : '₴');
 
 /** Сума з окремими span для цифр (--nw) і символу валюти (--cw). sign: '+', '−' або ''. */
-export function money(v, cur = 'UAH', { sign = '', decimals, dim } = {}) {
+export function money(v, cur = 'UAH', { sign = '', decimals, dim, show } = {}) {
   const n = Number(v) || 0;
-  const s = fmtNum(Math.abs(n), { decimals });
+  const s = hidden({ show }) ? MASK : fmtNum(Math.abs(n), { decimals });
   const neg = n < 0 && !sign ? '−' : '';
   const curCls = dim ? 'dimcur' : 'cur';
   const frag = document.createDocumentFragment();
@@ -122,6 +127,9 @@ export const icons = {
   vRing: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 4a8 8 0 1 0 8 8h-8z"/><path d="M15 3.5A8 8 0 0 1 20.5 9H15z"/></svg>',
   vCols: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 20v-7M10 20V8M15 20v-5M20 20V5"/></svg>',
   vPairs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 20V9M8.5 20v-6M14.5 20V6M18 20v-9"/></svg>',
+  vList: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>',
+  vTiles: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7" cy="7" r="3"/><circle cx="17" cy="7" r="3"/><circle cx="7" cy="17" r="3"/><circle cx="17" cy="17" r="3"/></svg>',
+  eye: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',

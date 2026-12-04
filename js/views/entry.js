@@ -142,14 +142,14 @@ export function openEntry({ id, type, from, to } = {}) {
     }
     let conv = null;
     if (f.type === 'exchange') {
-      convOut = h('b', { class: 'num', style: 'font-weight:var(--nw);color:var(--tx)' }, fmtMoney(round2((v || 0) * rateNum()), 'UAH'));
+      convOut = h('b', { class: 'num', style: 'font-weight:var(--nw);color:var(--tx)' }, fmtMoney(round2((v || 0) * rateNum()), 'UAH', { show: true }));
       conv = h('div', { class: 'conv' }, 'курс ',
         h('input', { value: f.rate, inputmode: 'decimal', 'aria-label': 'Курс, гривень за долар',
-          oninput: e => { f.rate = e.target.value; convOut.textContent = fmtMoney(round2((calc(f.expr) || 0) * rateNum()), 'UAH'); } }),
+          oninput: e => { f.rate = e.target.value; convOut.textContent = fmtMoney(round2((calc(f.expr) || 0) * rateNum()), 'UAH', { show: true }); } }),
         ' = ', convOut);
     } else if (canToggle && cur === 'USD') {
       const r = monthRate(monthOf(f.date || todayStr()));
-      conv = h('div', { class: 'conv' }, '≈ ' + fmtMoney(round2((v || 0) * r), 'UAH', { decimals: 0 }) + ' за курсом місяця ' + fmtNum(r, { decimals: 2 }));
+      conv = h('div', { class: 'conv' }, '≈ ' + fmtMoney(round2((v || 0) * r), 'UAH', { decimals: 0, show: true }) + ' за курсом місяця ' + fmtNum(r, { decimals: 2 }));
     }
     const exprText = hasOp ? f.expr.replace(/-/g, ' − ').replace(/([+×÷])/g, ' $1 ').replace(/\./g, ',') : '';
     amountEl.replaceChildren(...[h('div', { class: 'expr' }, exprText), valueEl, pill, conv].filter(Boolean));
@@ -223,10 +223,13 @@ export function openEntry({ id, type, from, to } = {}) {
   }
 
   function keypad() {
-    const keys = ['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '-', ',', '0', '⌫', '+'];
+    // як на телефоні: 1-2-3 зверху
+    const keys = ['1', '2', '3', '÷', '4', '5', '6', '×', '7', '8', '9', '-', ',', '0', '⌫', '+'];
     const btns = keys.map(k => {
       const isOp = OPS.test(k);
-      const b = h('button', { class: 'key' + (isOp ? ' op' : k === '⌫' ? ' bs' : ''), 'aria-label': k === '⌫' ? 'Стерти (утримуйте, щоб очистити)' : (OP_LABEL[k] || k), onclick: () => press(k) },
+      const b = h('button', { class: 'key' + (isOp ? ' op' : k === '⌫' ? ' bs' : ''), 'aria-label': k === '⌫' ? 'Стерти (утримуйте, щоб очистити)' : (OP_LABEL[k] || k),
+        // у «⌫» свій обробник нижче (довге натискання), інакше одне натискання стирало б дві цифри
+        onclick: k === '⌫' ? null : () => press(k) },
         k === '⌫' ? icon('backspace') : (k === '-' ? '−' : k));
       if (k === '⌫') {
         let t;

@@ -20,6 +20,7 @@ export function sheet({ title, sub, onClose } = {}) {
     closed = true;
     wrap.remove();
     document.removeEventListener('keydown', onKey);
+    stopFit();
     if (onClose) onClose();
   };
   const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
@@ -33,7 +34,32 @@ export function sheet({ title, sub, onClose } = {}) {
       body));
   root.append(wrap);
   document.addEventListener('keydown', onKey);
+  const stopFit = fitToKeyboard(wrap);
   return { close, body };
+}
+
+/**
+ * iPhone: клавіатура не стискає сторінку, а накриває її знизу — і шторка з результатами пошуку ховалась під нею.
+ * Підганяємо шторку під видиму частину екрана (visualViewport): вона плавно піднімається над клавіатурою.
+ */
+function fitToKeyboard(wrap) {
+  const vv = window.visualViewport;
+  if (!vv) return () => {};
+  let raf = 0;
+  const fit = () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      const open = kb > 60;
+      wrap.classList.toggle('kb', open);
+      wrap.style.top = open ? Math.round(vv.offsetTop) + 'px' : '';
+      wrap.style.height = open ? Math.round(vv.height) + 'px' : '';
+    });
+  };
+  vv.addEventListener('resize', fit);
+  vv.addEventListener('scroll', fit);
+  fit();
+  return () => { cancelAnimationFrame(raf); vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); };
 }
 
 /** Список варіантів у шторці з галочкою. items: [{id, label, emoji?, value?}] */
