@@ -9,7 +9,7 @@ import { toggleRow, linkRow } from './common.js';
 import { toast, ask, choose, sheet } from '../ui.js';
 import { enablePin, disablePin, wipeDevice, showLock } from './lock.js';
 
-export const VERSION = '0.7.0';
+export const VERSION = '0.7.1';
 
 /** «Завантажити все з таблиці заново»: підхопити рядки, видалені в таблиці вручну. Невідправлене не чіпаємо. */
 async function reloadFromSheet() {

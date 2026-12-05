@@ -11,6 +11,7 @@ import { txItem, plural } from './common.js';
 import { openEntry } from './entry.js';
 import { openRecords } from './records.js';
 import { choose } from '../ui.js';
+import { editCategoryFrom } from './categories.js';
 
 const SHORT = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
 const KINDS = {
@@ -23,6 +24,8 @@ const EMPTY = { total: 0, top: {}, cat: {} };
 
 // група, виділена тапом по кільцю (як у Saldo); скидається хрестиком і при новому вході з головної
 let focus = null;
+// записи на останньому рівні: за датою (по днях) або за сумою (як «By date» у Saldo)
+let txSort = 'date';
 
 export const spendHash = (kind, month, tail) => '#/cats/' + kind + '/' + month + (tail ? '/' + tail : '');
 
@@ -124,6 +127,8 @@ function row(href, { color, emoji, name, count, share, v, cls = '' }) {
 function topbar(back, title, right) {
   return h('div', { class: 'navbar' }, back, title, right || h('span'));
 }
+/** «Змінити» — редактор категорії, «Назад» з нього веде сюди ж (як «Edit» у Saldo). */
+const editBtn = id => h('button', { class: 'done', 'aria-label': 'Змінити категорію', onclick: () => editCategoryFrom(id, location.hash, 'Назад') }, 'Змінити');
 const backLink = (href, label) => h('a', { class: 'back', href }, icon('left'), h('span', null, label));
 
 export function renderSpend(parts) {
@@ -189,7 +194,7 @@ function groupLevel({ kind, month, idx, ms, go, e }, gid) {
   if (own > 0.5) segs.push({ id: gid, v: own, color: REST_COLOR() });
   const vals = ms.map(m => (idx[m] ? idx[m].top[gid] || 0 : 0));
   return h('main', { class: 'screen stack cats', 'data-level': 'group' },
-    topbar(backLink(spendHash(kind, month), KINDS[kind].title), h('h1', null, labelOf(gid))),
+    topbar(backLink(spendHash(kind, month), KINDS[kind].title), h('h1', null, labelOf(gid)), editBtn(gid)),
     h('section', { class: 'cats-hero' },
       ring(segs, total, 232, [
         h('div', { class: 'l' }, g.name),
@@ -219,23 +224,25 @@ function txLevel({ kind, month, idx, ms, go, e, K }, id, own) {
   } else { match = t => t.category === id; val = x => x.cat[id]; title = labelOf(id); back = spendHash(kind, month, cat(c.parent) ? 'g/' + c.parent : ''); }
   const backLabel = /\/g\//.test(back) ? nameOf(c && c.parent && !own ? c.parent : id) : K.title;
   const vals = ms.map(m => (idx[m] ? val(idx[m]) || 0 : 0));
+  const byAmount = txSort === 'amount';
   const list = txAll().filter(t => t.type === kind && t.month === month && match(t))
-    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || b._local || 0) - (a.ts || a._local || 0)));
+    .sort((a, b) => (byAmount ? uahOf(b) - uahOf(a) : 0) || (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || b._local || 0) - (a.ts || a._local || 0)));
   const byDay = new Map();
   list.forEach(t => { if (!byDay.has(t.date)) byDay.set(t.date, []); byDay.get(t.date).push(t); });
   const recCat = id === '_all' || id === '_none' || !c ? '' : id;
   return h('main', { class: 'screen stack cats', 'data-level': 'tx' },
-    topbar(backLink(back, backLabel.length > 14 ? 'Назад' : backLabel), h('h1', null, title)),
+    topbar(backLink(back, backLabel.length > 14 ? 'Назад' : backLabel), h('h1', null, title), recCat ? editBtn(recCat) : null),
     h('section', { class: 'ct-head' },
       h('div', { class: 'm' }, monthFull(month)),
       h('div', { class: 'v' }, money(val(e) || 0, 'UAH', { decimals: 0, dim: true })),
       monthBars(ms, vals, month, go, true)),
-    h('div', { class: 'sec-head' }, h('h2', null, 'Записи'),
-      h('span', { class: 'muted', style: 'font-size:13px' }, list.length + ' ' + plural(list.length, 'запис', 'записи', 'записів'))),
-    list.length
-      ? [...byDay.entries()].map(([date, items]) => h('section', { class: 'cday' },
+    h('div', { class: 'sec-head' }, h('h2', null, 'Записи ', h('span', { class: 'muted', style: 'font-size:13px;font-weight:400' }, String(list.length))),
+      list.length > 1 ? h('button', { class: 'sort-btn', 'aria-label': 'Сортування: ' + (byAmount ? 'за сумою' : 'за датою') + '. Змінити',
+        onclick: () => { txSort = byAmount ? 'date' : 'amount'; emit(); } }, icon('updown'), byAmount ? 'За сумою' : 'За датою') : null),
+    !list.length ? h('div', { class: 'empty' }, 'У цьому місяці записів немає.')
+      : byAmount ? h('section', { class: 'cday' }, h('div', { class: 'listcard' }, list.map(x => txItem(x, () => openEntry({ id: x.id }), dayLabel(x.date)))))
+      : [...byDay.entries()].map(([date, items]) => h('section', { class: 'cday' },
         h('h3', { class: 'sec-title' }, dayLabel(date)),
-        h('div', { class: 'listcard' }, items.map(x => txItem(x, () => openEntry({ id: x.id }))))))
-      : h('div', { class: 'empty' }, 'У цьому місяці записів немає.'),
+        h('div', { class: 'listcard' }, items.map(x => txItem(x, () => openEntry({ id: x.id })))))),
     h('button', { class: 'btn', onclick: () => openRecords({ type: kind, cat: recCat, period: month }, location.hash) }, icon('search'), 'Шукати в усіх записах'));
 }

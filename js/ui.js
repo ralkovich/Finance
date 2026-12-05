@@ -96,3 +96,58 @@ export function ask(title, text, okLabel, danger, { overLock } = {}) {
       h('button', { class: 'btn btn-ghost', style: 'width:100%;margin-top:8px', onclick: () => s.close() }, 'Скасувати'));
   });
 }
+
+/**
+ * Перетягування рядка за ручку (віджети, категорії): рядок їде за пальцем, сусіди розступаються;
+ * відпустили — done(from, to). item — селектор рядка (усі діти його контейнера — такі ж рядки).
+ * prepare(list) — перед виміром (напр. згорнути групи), повертає функцію «як було»; рядок лишається під пальцем.
+ */
+export function dragRow(e, done, { item = '.wrow', cancel, prepare } = {}) {
+  if (e.button > 0) return;
+  e.preventDefault();
+  const handle = e.currentTarget;
+  const rowEl = handle.closest(item);
+  const list = rowEl.parentElement;
+  const before = rowEl.getBoundingClientRect().top;
+  const undo = prepare ? prepare(list) : null;
+  const rows = [...list.children];
+  const from = rows.indexOf(rowEl);
+  const rects = rows.map(r => r.getBoundingClientRect());
+  const hgt = rects[from].height;
+  const gap = rows.length > 1 ? Math.max(0, rects[1].top - rects[0].bottom) : 0;
+  const base = before - rects[from].top; // наскільки рядок зсунувся після prepare
+  const y0 = e.clientY;
+  const minDy = rects[0].top - rects[from].top, maxDy = rects[rects.length - 1].bottom - rects[from].bottom;
+  let to = from;
+  try { handle.setPointerCapture(e.pointerId); } catch (_) { /* старі браузери */ }
+  rowEl.classList.add('dragging');
+  list.classList.add('sorting');
+  const place = clientY => {
+    const dy = Math.max(minDy, Math.min(maxDy, base + clientY - y0));
+    rowEl.style.transform = 'translateY(' + dy + 'px)';
+    const mid = rects[from].top + hgt / 2 + dy;
+    to = rects.findIndex(r => mid < r.bottom);
+    if (to < 0) to = rects.length - 1;
+    rows.forEach((r, k) => {
+      if (k === from) return;
+      const step = hgt + gap;
+      const shift = from < to && k > from && k <= to ? -step : from > to && k >= to && k < from ? step : 0;
+      r.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
+    });
+  };
+  place(y0);
+  const onMove = ev => place(ev.clientY);
+  const onUp = () => {
+    handle.removeEventListener('pointermove', onMove);
+    handle.removeEventListener('pointerup', onUp);
+    handle.removeEventListener('pointercancel', onUp);
+    rowEl.classList.remove('dragging');
+    list.classList.remove('sorting');
+    rows.forEach(r => { r.style.transform = ''; });
+    if (undo) undo();
+    if (to !== from) done(from, to); else if (cancel) cancel();
+  };
+  handle.addEventListener('pointermove', onMove);
+  handle.addEventListener('pointerup', onUp);
+  handle.addEventListener('pointercancel', onUp);
+}

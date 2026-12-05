@@ -7,6 +7,7 @@ import { txItem, navbar, plural } from './common.js';
 import { openEntry } from './entry.js';
 import { openRecords } from './records.js';
 import { openSpend, ring } from './spend.js';
+import { dragRow } from '../ui.js';
 
 export const isImportAgg = x => x.source === 'import' && /^(Перенесено з таблиці|Залишок на момент переносу)/.test(x.note || '');
 // «Сьогодні» — лише витрати й доходи; обміни, перекази й коригування — на вкладці «Гроші».
@@ -162,7 +163,7 @@ export function renderHomeSettings() {
       const w = byId(id);
       return h('div', { class: 'wrow' },
         h('button', { class: 'grip', 'aria-label': 'Перетягнути: ' + w.name + '. Стрілки вгору й вниз теж працюють',
-          onpointerdown: e => dragRow(e, i, move),
+          onpointerdown: e => dragRow(e, move, { cancel: emit }),
           onkeydown: e => {
             const d = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
             if (!d || i + d < 0 || i + d >= on.length) return;
@@ -177,46 +178,4 @@ export function renderHomeSettings() {
       h('span', { class: 'wrow-t' }, h('span', null, w.name), h('small', null, w.sub + (w.size === 's' ? ' · плитка' : ''))), sw(w, false)))) : null,
     h('p', { class: 'hint' }, 'Порядок — потягніть за смужку ☰ ліворуч від назви. Плитки, що стоять поруч, складаються по дві в ряд. «Сьогодні» і «Цей тиждень» видно лише в поточному місяці. Підказки й рейтинги — на вкладці «Аналітика».'),
     h('button', { class: 'btn', onclick: () => set(DEFAULT_WIDGETS.slice()) }, 'Повернути як було'));
-}
-
-/** Перетягування рядка за ручку: рядок їде за пальцем, сусіди розступаються; відпустили — новий порядок. */
-function dragRow(e, from, done) {
-  if (e.button > 0) return;
-  e.preventDefault();
-  const handle = e.currentTarget;
-  const rowEl = handle.closest('.wrow');
-  const list = rowEl.parentElement;
-  const rows = [...list.children];
-  const rects = rows.map(r => r.getBoundingClientRect());
-  const hgt = rects[from].height;
-  const y0 = e.clientY;
-  const minDy = rects[0].top - rects[from].top, maxDy = rects[rects.length - 1].bottom - rects[from].bottom;
-  let to = from;
-  try { handle.setPointerCapture(e.pointerId); } catch (_) { /* старі браузери */ }
-  rowEl.classList.add('dragging');
-  list.classList.add('sorting');
-  const onMove = ev => {
-    const dy = Math.max(minDy, Math.min(maxDy, ev.clientY - y0));
-    rowEl.style.transform = 'translateY(' + dy + 'px)';
-    const mid = rects[from].top + hgt / 2 + dy;
-    to = rects.findIndex(r => mid < r.bottom);
-    if (to < 0) to = rects.length - 1;
-    rows.forEach((r, k) => {
-      if (k === from) return;
-      const shift = from < to && k > from && k <= to ? -hgt : from > to && k >= to && k < from ? hgt : 0;
-      r.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
-    });
-  };
-  const onUp = () => {
-    handle.removeEventListener('pointermove', onMove);
-    handle.removeEventListener('pointerup', onUp);
-    handle.removeEventListener('pointercancel', onUp);
-    rowEl.classList.remove('dragging');
-    list.classList.remove('sorting');
-    rows.forEach(r => { r.style.transform = ''; });
-    if (to !== from) done(from, to); else emit();
-  };
-  handle.addEventListener('pointermove', onMove);
-  handle.addEventListener('pointerup', onUp);
-  handle.addEventListener('pointercancel', onUp);
 }

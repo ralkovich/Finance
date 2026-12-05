@@ -1,5 +1,5 @@
 // Офлайн: оболонка застосунку з кешу, оновлення у фоні. Запити до таблиці — завжди в мережу.
-const VERSION = 'fin-0.7.0';
+const VERSION = 'fin-0.7.1';
 const FONT_CACHE = 'fin-fonts-1';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/main.js', 'js/db.js', 'js/emoji.js',
