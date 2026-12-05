@@ -6,6 +6,7 @@ import { syncChip, sel, openMonthSheet } from './common.js';
 import { openRecords } from './records.js';
 import { renderWidgets } from './widgets.js';
 import { toast } from '../ui.js';
+import { activeEventBar } from './events.js';
 
 const pct = v => Math.round(v * 100) + '%';
 
@@ -22,7 +23,7 @@ export function renderHome() {
     h('div', { class: 'topbar-r' }, syncChip(),
       h('button', { class: 'icon-btn', 'aria-label': 'Пошук по записах', onclick: () => openRecords({}, '#/') }, icon('search'))));
 
-  return h('main', { class: 'screen stack' }, head, hero(month, current, t), renderWidgets(month, current),
+  return h('main', { class: 'screen stack' }, head, hero(month, current, t), month === current ? activeEventBar() : null, renderWidgets(month, current),
     !list.length && month !== current ? h('div', { class: 'empty' }, h('strong', null, 'Записів немає'), 'За цей місяць даних немає.') : null,
     h('button', { class: 'btn', onclick: () => openRecords({ period: month }, '#/') }, icon('search'), 'Усі записи й пошук'));
 }

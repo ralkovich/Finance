@@ -103,7 +103,8 @@ function monthBars(ms, vals, month, go, tall) {
       'aria-label': monthFull(m) + ': ' + (v > 0.5 ? fmtMoney(Math.round(v), 'UAH', { decimals: 0 }) : 'немає'),
       onclick: () => { if (!on) go(m); } },
       h('span', { class: 'mb-track' }, h('i', { style: 'height:' + (v > 0.5 ? Math.max(2, Math.round(v / max * 100)) : 0) + '%' })),
-      h('span', { class: 'mb-l' }, SHORT[Number(m.slice(5)) - 1]));
+      // на межі років під січнем — рік, щоб було видно, де почався новий
+      h('span', { class: 'mb-l' }, SHORT[Number(m.slice(5)) - 1], i > 0 && m.slice(5) === '01' ? h('small', null, m.slice(0, 4)) : null));
   }));
   if (!tall) return h('div', { class: 'mbars' }, cols);
   const line = (p, v) => h('div', { class: 'mb-line', style: 'bottom:' + p + '%' }, h('span', null, money(v, 'UAH', { decimals: 0 })));

@@ -1,13 +1,14 @@
 // Офлайн: оболонка застосунку з кешу, оновлення у фоні. Запити до таблиці — завжди в мережу.
-const VERSION = 'fin-0.5.1';
+const VERSION = 'fin-0.6.0';
 const FONT_CACHE = 'fin-fonts-1';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/main.js', 'js/util.js', 'js/store.js', 'js/insights.js', 'js/sync.js', 'js/ui.js', 'js/theme.js', 'js/emoji.js',
+  'js/events.js', 'js/yearstats.js',
   'js/views/common.js', 'js/views/home.js', 'js/views/entry.js', 'js/views/picker.js',
   'js/views/money.js', 'js/views/settings.js', 'js/views/connect.js', 'js/views/analytics.js',
   'js/views/categories.js', 'js/views/fonts.js', 'js/views/lock.js', 'js/views/records.js', 'js/views/accounts.js',
-  'js/views/widgets.js', 'js/views/profile.js', 'js/views/spend.js',
+  'js/views/widgets.js', 'js/views/profile.js', 'js/views/spend.js', 'js/views/events.js', 'js/views/year.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 

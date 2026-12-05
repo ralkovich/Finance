@@ -3,6 +3,8 @@ import { h, icon, todayStr, monthOf, calc, fmtNum, fmtMoney, money, round2, uid,
 import { state, put, remove, accounts, account, isFlow, cat, isLeaf, quickCats, monthRate, lastExchangeRate, setPref, balances } from '../store.js';
 import { openPicker } from './picker.js';
 import { toast, ask, choose } from '../ui.js';
+import { activeEvent, tagsOf } from '../events.js';
+import { openEventPicker } from './events.js';
 
 const TYPES = [['expense', 'Витрата'], ['income', 'Дохід'], ['exchange', 'Обмін'], ['transfer', 'Переказ']];
 const TITLES = { expense: 'Нова витрата', income: 'Новий дохід', exchange: 'Обмін валюти', transfer: 'Переказ', adjust: 'Коригування' };
@@ -37,6 +39,8 @@ export function openEntry({ id, type, from, to } = {}) {
     category: ex ? ex.category : '',
     date: ex ? ex.date : todayStr(),
     note: ex ? ex.note || '' : '',
+    // подія: у нового запису — активна подія сім'ї (якщо є)
+    tags: ex ? ex.tags || '' : activeEvent(),
     rate: ex && ex.type === 'exchange' ? String(ex.rate) : String(state.prefs.lastRate || lastExchangeRate() || monthRate(monthOf(todayStr()))),
     stash: '',
     needCat: false,
@@ -217,8 +221,16 @@ export function openEntry({ id, type, from, to } = {}) {
       onchange: e => { f.date = e.target.value || todayStr(); build(); } });
     dateIn.addEventListener('click', () => { try { dateIn.showPicker && dateIn.showPicker(); } catch (e) { /* iOS відкриває сам */ } });
     rows.push(h('label', { class: 'frow' }, h('span', { class: 'k' }, 'Дата'), h('span', { class: 'v' }, dateText(f.date)), icon('chev'), dateIn));
-    rows.push(h('label', { class: 'frow noarrow' }, h('span', { class: 'k' }, 'Нотатка'),
-      h('input', { type: 'text', value: f.note, placeholder: 'Додати нотатку', maxlength: 200, enterkeyhint: 'done', 'aria-label': 'Нотатка', oninput: e => { f.note = e.target.value; } })));
+    // подія — кнопкою в рядку нотатки, щоб екран не ставав вищим
+    const canTag = f.type === 'expense' || f.type === 'income';
+    const tagNames = tagsOf({ tags: f.tags });
+    const tagBtn = canTag ? h('button', { type: 'button', class: 'tagchip' + (tagNames.length ? ' on' : ''),
+      'aria-label': tagNames.length ? 'Подія: ' + tagNames.join(', ') + '. Змінити' : 'Додати подію',
+      onclick: e => { e.preventDefault(); openEventPicker(tagNames[0] || '', name => { f.tags = name; build(); }); } },
+      icon('tag'), h('span', null, tagNames.length ? tagNames.join(', ') : 'Подія')) : null;
+    rows.push(h('label', { class: 'frow noarrow' + (tagBtn ? ' withtag' : '') }, h('span', { class: 'k' }, 'Нотатка'),
+      h('input', { type: 'text', value: f.note, placeholder: tagBtn ? 'Нотатка' : 'Додати нотатку', maxlength: 200, enterkeyhint: 'done', 'aria-label': 'Нотатка', oninput: e => { f.note = e.target.value; } }),
+      tagBtn));
     return h('div', { class: 'fields' }, rows);
   }
 
@@ -279,7 +291,8 @@ export function openEntry({ id, type, from, to } = {}) {
     const row = {
       id: ex ? ex.id : uid(), date, month, type: f.type, account: f.account || '', amount: v, currency: f.currency || 'UAH',
       category: '', toAccount: '', toAmount: '', rate: '', amountUah: '', note: f.note.trim(),
-      tags: ex ? ex.tags || '' : '', source: ex ? ex.source || 'app' : 'app', deleted: 0, _local: Date.now(),
+      tags: f.type === 'expense' || f.type === 'income' ? f.tags || '' : (ex ? ex.tags || '' : ''),
+      source: ex ? ex.source || 'app' : 'app', deleted: 0, _local: Date.now(),
     };
     const last = Object.assign({}, state.prefs.lastAccount || {});
     if (f.type === 'expense' || f.type === 'income') {

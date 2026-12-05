@@ -76,6 +76,15 @@ export { catLabel };
 
 /** Обраний місяць — спільний для головної й аналітики. */
 export const sel = { month: monthOf(todayStr()) };
+let selBase = sel.month;
+/** Настав новий місяць, а застосунок був відкритий: хто стояв на «поточному» місяці — переходить на новий. */
+export function rollSel() {
+  const now = monthOf(todayStr());
+  if (now === selBase) return false;
+  if (sel.month === selBase || sel.month > now) sel.month = now;
+  selBase = now;
+  return true;
+}
 
 /** Шапка вкладеного екрана: ‹ Назад | Заголовок | дія. */
 export function navbar(backHref, backLabel, title, right) {

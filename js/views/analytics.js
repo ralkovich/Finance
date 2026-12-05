@@ -5,6 +5,9 @@ import { colorOf, REST_COLOR } from '../theme.js';
 import { syncChip, sel, openMonthSheet, openYearSheet, plural } from './common.js';
 import { spendIndex, vsAverage, pickTop, avgBadge, trendHints } from '../insights.js';
 import { openRecords } from './records.js';
+import { eventList } from '../events.js';
+import { setEventsBack } from './events.js';
+import { defaultYear } from '../yearstats.js';
 
 const SHORT = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
 const LETTER = ['С', 'Л', 'Б', 'К', 'Т', 'Ч', 'Л', 'С', 'В', 'Ж', 'Л', 'Г'];
@@ -50,6 +53,7 @@ export function renderAnalytics() {
     h('div', { class: 'topbar' }, h('h1', { class: 'title' }, 'Аналітика'),
       h('button', { class: 'pill-btn', 'aria-label': isYear ? 'Обрати рік, зараз ' + year : 'Обрати місяць, зараз ' + monthTitle(month), onclick: pickPeriod },
         isYear ? year : monthTitle(month), icon('down2'))),
+    links(),
     h('div', { class: 'an-controls' },
       h('div', { class: 'seg', role: 'group', 'aria-label': 'Період' },
         segBtn(!isYear, 'Місяць', () => setAn({ period: 'month' })), segBtn(isYear, 'Рік', () => setAn({ period: 'year' }))),
@@ -60,6 +64,16 @@ export function renderAnalytics() {
     h('section', { class: 'card chart-card', role: 'tabpanel', style: 'margin-top:16px' }, (views[an.view] || ring)(ctx)),
     isYear ? null : hintsCard(month),
     usd ? h('p', { class: 'hint' }, 'Курс ' + fmtNum(rate, { decimals: 2 }) + ' — з останнього обміну' + (latestExchangeDate() ? ' (' + latestExchangeDate().split('-').reverse().join('.') + ')' : '') + '. Новий обмін одразу перерахує суми.') : null);
+}
+
+/** «Підсумки року» й «Події» — окремі екрани, вхід звідси. */
+function links() {
+  const yr = defaultYear();
+  const n = eventList().length;
+  return h('div', { class: 'an-links' },
+    h('a', { class: 'an-link yr-link', href: '#/year/' + yr }, icon('star'), h('span', null, 'Підсумки ' + yr), icon('chev')),
+    h('a', { class: 'an-link', href: '#/events', onclick: () => setEventsBack('#/analytics') }, icon('tag'), h('span', null, 'Події'),
+      n ? h('span', { class: 'n' }, String(n)) : null, icon('chev')));
 }
 
 function hintsCard(month) {
@@ -208,7 +222,7 @@ function pairs(x) {
   const mi = m => Number(m.slice(5)) - 1;
   return [
     h('h2', null, 'Доходи й витрати'),
-    h('div', { class: 'cap' }, (x.isYear ? x.year + ' по місяцях' : SHORT[mi(ms[0])] + ' – ' + SHORT[mi(ms[5])] + ', різниця під кожним місяцем') + x.curNote),
+    h('div', { class: 'cap' }, (x.isYear ? x.year + ' по місяцях' : SHORT[mi(ms[0])] + (ms[0].slice(0, 4) !== ms[5].slice(0, 4) ? ' ' + ms[0].slice(0, 4) : '') + ' – ' + SHORT[mi(ms[5])] + (ms[0].slice(0, 4) !== ms[5].slice(0, 4) ? ' ' + ms[5].slice(0, 4) : '') + ', різниця під кожним місяцем') + x.curNote),
     h('div', { class: 'keyline' }, h('span', null, h('i', { style: 'background:var(--pos)' }), 'Дохід'), h('span', null, h('i', { style: 'background:var(--exp)' }), 'Витрати')),
     h('div', { class: 'pairs' + (x.isYear ? ' dense' : '') }, ms.map((m, i) => {
       const d = data[i];

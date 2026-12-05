@@ -67,6 +67,19 @@ export function put(table, row) {
   emit();
   syncHook();
 }
+/** Кілька змін разом (напр. перейменувати подію в усіх записах): одне збереження й одна перемальовка. */
+export function putMany(table, rows) {
+  if (!rows.length) return;
+  rows.forEach(row => {
+    state.tables[table][row.id] = Object.assign({}, row);
+    const i = state.outbox.findIndex(op => op.table === table && op.row.id === row.id);
+    const op = { table, row: Object.assign({}, row) };
+    if (i >= 0) state.outbox[i] = op; else state.outbox.push(op);
+  });
+  save(true);
+  emit();
+  syncHook();
+}
 export function remove(table, id) {
   const row = state.tables[table][id];
   if (row) put(table, Object.assign({}, row, { deleted: 1 }));

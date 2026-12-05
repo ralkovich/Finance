@@ -4,8 +4,9 @@ import { emit, txAll, cat, account, accounts, uahOf, topCats, kidsOf, sortCats, 
 import { navbar, txItem, describe, plural } from './common.js';
 import { choose, sheet } from '../ui.js';
 import { openEntry } from './entry.js';
+import { hasTag, eventList } from '../events.js';
 
-const EMPTY = { q: '', type: '', cat: '', acc: '', period: '' };
+const EMPTY = { q: '', type: '', cat: '', acc: '', period: '', tag: '' };
 /** period: '' — увесь час, 'YYYY' — рік, 'YYYY-MM' — місяць. */
 export const recFilter = Object.assign({}, EMPTY);
 let back = '#/';
@@ -13,7 +14,8 @@ const PAGE = 150;
 let limit = PAGE;
 
 const TYPES = [['', 'Усі типи'], ['expense', 'Витрати'], ['income', 'Доходи'], ['exchange', 'Обміни'], ['transfer', 'Перекази'], ['adjust', 'Коригування']];
-const BACK_LABEL = { '#/': 'Головна', '#/analytics': 'Аналітика', '#/money': 'Гроші' };
+const BACK_LABEL = { '#/': 'Головна', '#/analytics': 'Аналітика', '#/money': 'Гроші', '#/events': 'Події' };
+const backLabelOf = b => BACK_LABEL[b] || (/^#\/events\//.test(b) ? 'Подія' : /^#\/year\//.test(b) ? 'Підсумки' : 'Назад');
 
 /** Відкрити екран із заданими фільтрами (решта скидається). */
 export function openRecords(patch, from) {
@@ -37,6 +39,7 @@ function matches(t, f, words, qNum) {
   if (f.type && t.type !== f.type) return false;
   if (f.cat && t.category !== f.cat) { const c = cat(t.category); if (!c || c.parent !== f.cat) return false; }
   if (f.acc && t.account !== f.acc && t.toAccount !== f.acc) return false;
+  if (f.tag && !hasTag(t, f.tag)) return false;
   if (f.period && !(f.period.length === 4 ? String(t.month).startsWith(f.period) : t.month === f.period)) return false;
   if (!words.length) return true;
   if (qNum != null && [t.amount, t.toAmount].some(v => v !== '' && v != null && Math.abs(Math.abs(Number(v)) - qNum) < 0.005)) return true;
@@ -89,7 +92,8 @@ export function renderRecords() {
   }
   draw();
 
-  const any = f.type || f.cat || f.acc || f.period;
+  const any = f.type || f.cat || f.acc || f.period || f.tag;
+  const events = eventList();
   const c = cat(f.cat), a = account(f.acc);
   const chip = (on, label, onclick, aria) => h('button', { class: 'chip', 'aria-pressed': on ? 'true' : 'false', 'aria-label': aria, onclick },
     h('span', null, label), icon('dn'));
@@ -98,9 +102,10 @@ export function renderRecords() {
     chip(!!f.type, (TYPES.find(x => x[0] === f.type) || TYPES[0])[1], () => choose('Тип запису', TYPES.map(([id, label]) => ({ id, label })), f.type, v => set({ type: v })), 'Тип'),
     chip(!!f.cat, c ? (c.emoji ? c.emoji + ' ' : '') + c.name : 'Категорія', pickCategory, 'Категорія'),
     chip(!!f.acc, a ? (a.emoji ? a.emoji + ' ' : '') + a.name : 'Рахунок', pickAccount, 'Рахунок'),
-    any ? h('button', { class: 'chip reset', onclick: () => set({ type: '', cat: '', acc: '', period: '' }) }, icon('close'), h('span', null, 'Скинути')) : null);
+    events.length || f.tag ? chip(!!f.tag, f.tag || 'Подія', () => pickTag(events), 'Подія') : null,
+    any ? h('button', { class: 'chip reset', onclick: () => set({ type: '', cat: '', acc: '', period: '', tag: '' }) }, icon('close'), h('span', null, 'Скинути')) : null);
 
-  const backLabel = BACK_LABEL[back] || 'Назад';
+  const backLabel = backLabelOf(back);
   return h('main', { class: 'screen stack' },
     navbar(back, backLabel, 'Усі записи'),
     h('label', { class: 'search' }, icon('search'), input),
@@ -116,6 +121,11 @@ function pickPeriod() {
     .concat(years.map(y => ({ id: y, label: y + ' рік' })))
     .concat(months.map(m => ({ id: m, label: monthTitle(m) })));
   choose('Період', items, recFilter.period, v => set({ period: v }));
+}
+
+function pickTag(events) {
+  const items = [{ id: '', label: 'Усі записи' }].concat(events.map(e => ({ id: e.name, label: e.name, value: e.n + ' ' + plural(e.n, 'запис', 'записи', 'записів') })));
+  choose('Подія', items, recFilter.tag, v => set({ tag: v }));
 }
 
 function pickAccount() {

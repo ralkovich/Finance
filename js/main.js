@@ -1,6 +1,6 @@
 import { load, state, subscribe, onLocalChange } from './store.js';
 import { startAutoSync, schedule } from './sync.js';
-import { h, icon } from './util.js';
+import { h, icon, todayStr } from './util.js';
 import { applyPrefs } from './theme.js';
 import { renderHome } from './views/home.js';
 import { renderMoney } from './views/money.js';
@@ -16,6 +16,9 @@ import { needsUnlock, showLock, watchLock } from './views/lock.js';
 import { renderHomeSettings } from './views/widgets.js';
 import { renderSpend } from './views/spend.js';
 import { showProfilePick } from './views/profile.js';
+import { renderEvents } from './views/events.js';
+import { renderYear } from './views/year.js';
+import { rollSel } from './views/common.js';
 
 load();
 applyPrefs();
@@ -57,6 +60,7 @@ export function render() {
     // поки тягнуть віджет у налаштуваннях — не перемальовуємо (після відпускання перемалюється саме)
     if (state.config && location.hash === lastHash && app.querySelector('.dragging')) return;
     lastHash = location.hash;
+    rollSel();
     applyPrefs();
     const y = window.scrollY;
     if (!state.config) {
@@ -71,6 +75,8 @@ export function render() {
     else if (page === 'records') { view = renderRecords(); active = 'home'; }
     else if (page === 'cats') { view = renderSpend(parts.slice(1)); active = 'home'; }
     else if (page === 'analytics') view = renderAnalytics();
+    else if (page === 'events') { view = renderEvents(parts.slice(1)); active = 'analytics'; }
+    else if (page === 'year') { view = renderYear(parts.slice(1)); active = 'analytics'; }
     else if (page === 'settings') {
       if (parts[1] === 'fonts') view = renderFonts();
       else if (parts[1] === 'home') view = renderHomeSettings();
@@ -87,6 +93,11 @@ export function render() {
 }
 
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
+// застосунок лишився відкритим опівночі (або повернувся з фону наступного дня): новий день, місяць, рік
+let dayKey = todayStr();
+const checkDay = () => { const d = todayStr(); if (d !== dayKey) { dayKey = d; render(); } };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDay(); });
+setInterval(checkDay, 30000);
 subscribe(render);
 render();
 startAutoSync();
