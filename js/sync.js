@@ -17,7 +17,8 @@ function setStatus(status, error = '') {
   emit();
 }
 
-async function request(url, opts, ms = 25000) {
+// синк чекає до 45 с: холодний старт скрипта + черга на блокування в таблиці (повтор безпечний — запис іде за id)
+async function request(url, opts, ms = 45000) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), ms);
   try {
@@ -65,6 +66,32 @@ export async function redeemCode(url, code) {
 }
 
 const key = op => op.table + '|' + (op.row && op.row.id);
+
+// «Завантажити все з таблиці заново»: force — навіть якщо в таблиці підозріло мало рядків
+let forceFull = false;
+let lastGuard = null;
+let reloading = false; // перезавантаження з налаштувань: про підозріло порожню таблицю там питає діалог, тост не потрібен
+/**
+ * Повне перезавантаження з таблиці: на пристрої зникне те, що видалили в таблиці вручну; невідправлене лишається.
+ * Повертає null — оновлено; {table, local, server} — у таблиці значно менше рядків, ніж на пристрої: нічого не видалено.
+ */
+export async function reloadAll(force) {
+  state.cursor = 0;
+  forceFull = !!force;
+  lastGuard = null;
+  reloading = true;
+  await save(true);
+  try { await syncNow(); } finally { forceFull = false; reloading = false; }
+  return lastGuard;
+}
+const GUARD_MIN = { tx: 20, categories: 5, accounts: 3 };
+/** Таблиця раптом майже порожня (лист очистили випадково)? Тоді рядків з пристрою не прибираємо. */
+function suspicious(t, server, pending) {
+  const min = GUARD_MIN[t];
+  if (!min) return null;
+  const local = Object.values(state.tables[t] || {}).filter(r => !pending.has(t + '|' + r.id)).length;
+  return local >= min && server.length < local * 0.5 ? { table: t, local, server: server.length } : null;
+}
 const REASONS = { bad_date: 'неправильна дата', bad_type: 'невідомий тип запису', bad_id: 'неправильний id', bad_json: 'зіпсовані налаштування', bad_op: 'невідома таблиця', unknown: 'скрипт таблиці не підтвердив' };
 export const reasonText = code => REASONS[code] || code || 'невідома причина';
 
@@ -125,8 +152,11 @@ async function once() {
   // запис, змінений на іншому пристрої пізніше, — показуємо новішу версію з таблиці
   const stale = Array.isArray(data.stale) ? data.stale.length : 0;
   const pending = new Set(state.outbox.map(key).concat(state.rejected.map(key)));
+  let guarded = null;
   Object.keys(tables).forEach(t => {
     if (!state.tables[t]) return;
+    const g = data.full && !forceFull ? suspicious(t, tables[t], pending) : null;
+    if (g) { guarded = guarded || g; return void tables[t].forEach(row => { if (!pending.has(t + '|' + row.id)) state.tables[t][row.id] = row; }); }
     if (data.full) {
       const keep = {};
       Object.values(state.tables[t]).forEach(r => { if (pending.has(t + '|' + r.id)) keep[r.id] = r; });
@@ -140,6 +170,10 @@ async function once() {
   state.cursor = Math.max(state.cursor || 0, Number(data.cursor) || 0);
   applyProfile(!state.sync.noSettings);
   save(true);
+  if (guarded) {
+    lastGuard = guarded;
+    if (!reloading) notify('У таблиці значно менше рядків, ніж на пристрої (' + guarded.server + ' проти ' + guarded.local + '). Нічого не видаляю — перевірте таблицю: File → Version history');
+  }
   if (stale) notify(stale === 1 ? 'Запис змінили на іншому пристрої пізніше — показано новішу версію' : 'Записів, змінених на іншому пристрої пізніше: ' + stale + ' — показано новіші версії');
   if (refused.length) notify('Таблиця не прийняла записів: ' + refused.length + '. Вони лишились на цьому пристрої — див. Налаштування');
   if (state.rejected.length) setStatus('error', 'Таблиця не прийняла записів: ' + state.rejected.length);

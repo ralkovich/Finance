@@ -1,8 +1,7 @@
 // Локальні дані: таблиці з сервера + черга змін + налаштування пристрою.
+// Памʼять пристрою (IndexedDB, резерв у localStorage, перенос з 0.6) — у db.js.
 import { round2, monthOf, todayStr } from './util.js';
-
-const KEY = 'fin.v1';
-const TABLES = ['tx', 'categories', 'accounts', 'rates', 'settings'];
+import { TABLES, loadState, persist, onStatus, readUi } from './db.js';
 const listeners = new Set();
 
 export const state = {
@@ -19,52 +18,56 @@ export const state = {
     profile: '', profileTs: 0,
   },
   sync: { status: 'idle', error: '', last: 0, noSettings: false },
-  storage: { error: '', persisted: null }, // помилка запису в пам'ять пристрою; чи захищене сховище від очищення
+  // error — дані не зберігаються на пристрої; warn — працює резервна памʼять; persisted — сховище захищене від очищення
+  storage: { error: '', warn: '', persisted: null, migrated: 0, merged: 0 },
 };
 
-export function load() {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const d = JSON.parse(raw);
-      state.config = d.config || null;
-      state.cursor = d.cursor || 0;
-      TABLES.forEach(t => { state.tables[t] = (d.tables && d.tables[t]) || {}; });
-      state.outbox = d.outbox || [];
-      state.rejected = d.rejected || [];
-      Object.assign(state.prefs, d.prefs || {});
-    }
-  } catch (e) {
-    // зіпсовані дані не затираємо мовчки: відкладаємо копію, щоб можна було врятувати
+/** Тема й шрифт до читання памʼяті — щоб при запуску не блимав екран. */
+export function preloadUi() { Object.assign(state.prefs, readUi()); }
+
+/** Прочитати дані пристрою (IndexedDB; при першому запуску 0.7 — перенос з localStorage). */
+export async function load() {
+  let res;
+  try { res = await loadState(); } catch (e) {
     console.warn('load failed', e);
-    try { localStorage.setItem(KEY + '.broken', localStorage.getItem(KEY) || ''); } catch (e2) { /* місця немає */ }
-    state.storage.error = 'Не вдалося прочитати дані з памʼяті пристрою — вони завантажаться з таблиці заново.';
+    res = { snap: null, info: { error: 'Не вдалося прочитати дані з памʼяті пристрою — вони завантажаться з таблиці заново.' } };
   }
+  const d = res.snap;
+  if (d) {
+    state.config = d.config || null;
+    state.cursor = d.cursor || 0;
+    // ті самі обʼєкти, що прочитано з памʼяті: так db.js бачить, що змінилось, і пише лише це
+    TABLES.forEach(t => { if (!d.tables[t]) d.tables[t] = {}; state.tables[t] = d.tables[t]; });
+    state.outbox = d.outbox || [];
+    state.rejected = d.rejected || [];
+    Object.assign(state.prefs, d.prefs || {});
+  }
+  const i = res.info || {};
+  Object.assign(state.storage, { error: i.error || '', warn: i.warn || '', migrated: i.migrated || 0, merged: i.merged || 0 });
 }
 
 let saveTimer = null;
 let saveErrorHook = () => {};
 /** Що робити, коли запис у память пристрою не вдався (показати попередження). */
 export function onSaveError(fn) { saveErrorHook = fn; }
+onStatus(({ error, warn }) => {
+  const was = state.storage.error + '|' + state.storage.warn;
+  state.storage.error = error || '';
+  state.storage.warn = warn || '';
+  if (error) saveErrorHook(error);
+  else if (was !== state.storage.error + '|' + state.storage.warn) emit();
+});
+/** Зберегти на пристрої: now — одразу (повертає Promise<boolean>), інакше — за 150 мс, разом з наступними змінами. */
 export function save(now) {
   clearTimeout(saveTimer);
-  const write = () => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify({
-        config: state.config, cursor: state.cursor, tables: state.tables, outbox: state.outbox, prefs: state.prefs,
-        rejected: state.rejected,
-      }));
-      if (state.storage.error) { state.storage.error = ''; emit(); }
-    } catch (e) {
-      console.warn('save failed', e);
-      const full = e && (e.name === 'QuotaExceededError' || e.code === 22 || /quota/i.test(e.message || ''));
-      state.storage.error = full
-        ? 'Памʼять застосунку на цьому пристрої переповнена: нові зміни не збережуться після закриття. Не закривайте застосунок, доки вони не підуть у таблицю.'
-        : 'Не вдалося зберегти дані на пристрої (' + ((e && e.name) || 'помилка') + '). Не закривайте застосунок, доки зміни не підуть у таблицю.';
-      saveErrorHook(state.storage.error);
-    }
-  };
-  if (now) write(); else saveTimer = setTimeout(write, 150);
+  if (now) return persist(() => state);
+  saveTimer = setTimeout(() => persist(() => state), 150);
+  return null;
+}
+/** Дописати все незбережене (перед перезавантаженням, уходом у фон). */
+export function flush() {
+  clearTimeout(saveTimer);
+  return persist(() => state);
 }
 
 /** Попросити браузер не очищати сховище застосунку (iOS/Safari може чистити дані сайтів, якими давно не користувались). */
@@ -157,6 +160,10 @@ export function pushProfile() {
 }
 /** Обрати профіль на цьому пристрої. Налаштування з таблиці підтягнуться після синхронізації. */
 export function chooseProfile(id) {
+  // правка налаштувань ще не відправлена — вона попереднього профілю, а не нового
+  if (profTimer && state.prefs.profile && state.prefs.profile !== id) pushProfile();
+  clearTimeout(profTimer);
+  profTimer = null;
   state.prefs.profile = id;
   state.prefs.profileTs = 0;
   save(true);

@@ -37,7 +37,10 @@ function warnBar() {
   return h('a', { class: 'warn-bar', href: '#/settings', role: 'alert' }, h('span', { 'aria-hidden': 'true' }, '⚠️'), h('span', null, msg), icon('chev'));
 }
 
-/** Довге натискання на суму — «Сховати суми» (для показу застосунку іншим). */
+/**
+ * Довге натискання на суму — «Сховати суми» (для показу застосунку іншим). Лише вмикає: показати суми знову
+ * можна тільки в налаштуваннях (з PIN-кодом — після PIN-коду), щоб їх не відкрив будь-хто, хто тримає телефон.
+ */
 function holdToHide(el) {
   let t = null;
   const stop = () => { clearTimeout(t); t = null; };
@@ -45,10 +48,10 @@ function holdToHide(el) {
     stop();
     t = setTimeout(() => {
       t = null;
-      const v = !state.prefs.hideAmounts;
-      setPref('hideAmounts', v);
       if (navigator.vibrate) navigator.vibrate(30);
-      toast(v ? 'Суми сховано. Утримайте ще раз, щоб показати' : 'Суми знову видно');
+      if (state.prefs.hideAmounts) { toast('Показати суми — Налаштування → «Сховати суми»'); return; }
+      setPref('hideAmounts', true);
+      toast('Суми сховано. Показати — в Налаштуваннях');
       emit();
     }, 650);
   });

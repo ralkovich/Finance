@@ -3,9 +3,13 @@ import { h, icon } from '../util.js';
 import { state, setPref, save, emit, unsentCount } from '../store.js';
 import { toast, hideToast, ask } from '../ui.js';
 import { syncNow } from '../sync.js';
+import { wipe } from '../db.js';
 
 const LEN = 4;
 const RELOCK_MS = 60 * 1000;
+// неправильний PIN: після 5 спроб — пауза 30 с, далі кожна помилка подвоює паузу (до 15 хв); переживає перезапуск
+const FREE_TRIES = 5;
+const waitMs = fails => (fails < FREE_TRIES ? 0 : Math.min(30000 * 2 ** (fails - FREE_TRIES), 15 * 60000));
 let unlocked = false;
 let hiddenAt = 0;
 let open = null;
@@ -39,6 +43,7 @@ export function showLock(mode = 'unlock') {
   const el = h('div', { class: 'lock', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'PIN-код' });
 
   const finish = ok => {
+    clearInterval(pauseTimer);
     el.remove();
     document.removeEventListener('keydown', onKey);
     open = null;
@@ -54,6 +59,22 @@ export function showLock(mode = 'unlock') {
     if (navigator.vibrate) navigator.vibrate(80);
     pin = ''; drawDots();
   };
+  // пауза після кількох неправильних PIN-кодів
+  const pause = h('p', { class: 'lock-wait', 'aria-live': 'polite' });
+  let pauseTimer = null;
+  const waitLeft = () => Math.max(0, (state.prefs.pinWaitUntil || 0) - Date.now());
+  function showPause() {
+    clearInterval(pauseTimer);
+    const tick = () => {
+      const ms = waitLeft();
+      el.classList.toggle('waiting', ms > 0);
+      if (!ms) { pause.textContent = ''; clearInterval(pauseTimer); return; }
+      const sec = Math.ceil(ms / 1000);
+      pause.textContent = 'Забагато спроб. Спробуйте через ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+    };
+    tick();
+    if (waitLeft()) pauseTimer = setInterval(tick, 500);
+  }
 
   async function complete() {
     if (step === 'new') { first = pin; pin = ''; step = 'repeat'; title(); drawDots(); live.textContent = 'Повторіть PIN-код'; return; }
@@ -66,11 +87,21 @@ export function showLock(mode = 'unlock') {
       return;
     }
     const ok = (await hashPin(pin)) === state.prefs.pinHash;
-    if (!ok) { fail('Неправильний PIN-код'); return; }
+    if (!ok) {
+      const fails = (state.prefs.pinFails || 0) + 1;
+      setPref('pinFails', fails);
+      setPref('pinWaitUntil', Date.now() + waitMs(fails));
+      save(true);
+      fail(waitMs(fails) ? 'Неправильний PIN-код. Забагато спроб — зачекайте' : 'Неправильний PIN-код');
+      showPause();
+      return;
+    }
+    if (state.prefs.pinFails) { setPref('pinFails', 0); setPref('pinWaitUntil', 0); }
     unlocked = true;
     finish(true);
   }
   function press(k) {
+    if (step === 'enter' && waitLeft()) { showPause(); return; }
     if (k === '⌫') { pin = pin.slice(0, -1); drawDots(); return; }
     if (pin.length >= LEN) return;
     pin += k;
@@ -91,7 +122,7 @@ export function showLock(mode = 'unlock') {
 
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
   el.append(
-    titleEl, dots, live,
+    titleEl, dots, live, pause,
     h('div', { class: 'pinpad' }, keys.map(k => k === ''
       ? h('span')
       : h('button', { class: k === '⌫' ? 'bs' : '', 'aria-label': k === '⌫' ? 'Стерти' : k, onclick: () => press(k) }, k === '⌫' ? icon('backspace') : k))),
@@ -100,6 +131,7 @@ export function showLock(mode = 'unlock') {
       : h('button', { class: 'textbtn lock-link', onclick: () => finish(false) }, 'Скасувати'));
   title();
   drawDots();
+  if (step === 'enter') showPause();
   document.body.append(el);
   document.addEventListener('keydown', onKey);
   open = { promise };
@@ -125,7 +157,7 @@ export async function wipeDevice(title, text, okLabel) {
   // з екрана PIN-коду діалог має бути над ним (раніше він відкривався під замком і його не було видно)
   const overLock = !!document.querySelector('.lock');
   if (!(await ask(title, msg, n ? 'Відключити й втратити зміни: ' + n : okLabel, true, { overLock }))) return false;
-  localStorage.removeItem('fin.v1');
+  await wipe();
   location.reload();
   return true;
 }

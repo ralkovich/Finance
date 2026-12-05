@@ -1,5 +1,5 @@
 // Екран введення: калькулятор, категорія, рахунок, дата, нотатка.
-import { h, icon, todayStr, monthOf, calc, fmtNum, fmtMoney, money, round2, uid, shortDate } from '../util.js';
+import { h, icon, todayStr, monthOf, calc, fmtNum, fmtMoney, money, round2, uid, shortDate, privacy } from '../util.js';
 import { state, put, remove, accounts, account, isFlow, cat, isLeaf, quickCats, monthRate, lastExchangeRate, setPref, balances } from '../store.js';
 import { openPicker } from './picker.js';
 import { toast, ask, choose } from '../ui.js';
@@ -27,9 +27,19 @@ const stashId = () => {
   return ((list.find(a => a.id === 'uah') || list[0]) || {}).id || defUah();
 };
 
+// гривні з обміну, покладені в тумбочку, — окремий переказ, звʼязаний з обміном через id (0.7)
+const stashIdOf = exId => exId + '.stash';
+const linkedStash = exId => {
+  const t = state.tables.tx[stashIdOf(exId)];
+  return t && !t.deleted ? t : null;
+};
+
 export function openEntry({ id, type, from, to } = {}) {
   const root = document.getElementById('overlay-root');
   const ex = id ? state.tables.tx[id] : null;
+  const exStash = ex && ex.type === 'exchange' ? linkedStash(ex.id) : null;
+  // «Сховати суми»: у збереженому записі сума прихована, доки не торкнутись її (або не почати вводити)
+  let masked = privacy.on && !!ex;
   const f = {
     type: ex ? ex.type : (type || 'expense'),
     expr: ex ? String(Math.abs(Number(ex.amount)) === Number(ex.amount) ? ex.amount : '-' + Math.abs(ex.amount)) : '',
@@ -42,7 +52,7 @@ export function openEntry({ id, type, from, to } = {}) {
     // подія: у нового запису — активна подія сім'ї (якщо є)
     tags: ex ? ex.tags || '' : activeEvent(),
     rate: ex && ex.type === 'exchange' ? String(ex.rate) : String(state.prefs.lastRate || lastExchangeRate() || monthRate(monthOf(todayStr()))),
-    stash: '',
+    stash: exStash ? String(exStash.amount).replace('.', ',') : '',
     needCat: false,
   };
   if (!ex) {
@@ -129,12 +139,14 @@ export function openEntry({ id, type, from, to } = {}) {
   function drawAmount() {
     const v = calc(f.expr);
     const hasOp = OPS.test(f.expr.slice(1));
-    const shown = hasOp ? fmtNum(v == null ? 0 : v) : prettyNum(f.expr || '0');
+    const shown = masked ? 'X XXX' : hasOp ? fmtNum(v == null ? 0 : v) : prettyNum(f.expr || '0');
+    const show = !masked;
     const cur = f.type === 'exchange' ? 'USD' : f.currency;
     const canToggle = f.type === 'expense' || f.type === 'income';
     const sym = h('span', { class: 'dimcur' }, cur === 'USD' ? '$' : ' ₴');
     const len = shown.length;
-    const valueEl = h('div', { class: 'value' + (len > 12 ? ' tiny' : len > 8 ? ' small' : ''), 'aria-live': 'polite' },
+    const valueEl = h('div', { class: 'value' + (len > 12 ? ' tiny' : len > 8 ? ' small' : '') + (masked ? ' masked' : ''), 'aria-live': 'polite',
+      title: masked ? 'Торкніться, щоб показати суму' : null, onclick: masked ? unmask : null },
       cur === 'USD' ? [sym, h('span', { class: 'num' }, shown)] : [h('span', { class: 'num' }, shown), sym]);
     let pill;
     if (canToggle) {
@@ -146,19 +158,24 @@ export function openEntry({ id, type, from, to } = {}) {
     }
     let conv = null;
     if (f.type === 'exchange') {
-      convOut = h('b', { class: 'num', style: 'font-weight:var(--nw);color:var(--tx)' }, fmtMoney(round2((v || 0) * rateNum()), 'UAH', { show: true }));
+      convOut = h('b', { class: 'num', style: 'font-weight:var(--nw);color:var(--tx)' }, fmtMoney(round2((v || 0) * rateNum()), 'UAH', { show }));
       conv = h('div', { class: 'conv' }, 'курс ',
         h('input', { value: f.rate, inputmode: 'decimal', 'aria-label': 'Курс, гривень за долар',
-          oninput: e => { f.rate = e.target.value; convOut.textContent = fmtMoney(round2((calc(f.expr) || 0) * rateNum()), 'UAH', { show: true }); } }),
+          oninput: e => { f.rate = e.target.value; convOut.textContent = fmtMoney(round2((calc(f.expr) || 0) * rateNum()), 'UAH', { show: !masked }); } }),
         ' = ', convOut);
     } else if (canToggle && cur === 'USD') {
       const r = monthRate(monthOf(f.date || todayStr()));
-      conv = h('div', { class: 'conv' }, '≈ ' + fmtMoney(round2((v || 0) * r), 'UAH', { decimals: 0, show: true }) + ' за курсом місяця ' + fmtNum(r, { decimals: 2 }));
+      conv = h('div', { class: 'conv' }, '≈ ' + fmtMoney(round2((v || 0) * r), 'UAH', { decimals: 0, show }) + ' за курсом місяця ' + fmtNum(r, { decimals: 2 }));
     }
     const exprText = hasOp ? f.expr.replace(/-/g, ' − ').replace(/([+×÷])/g, ' $1 ').replace(/\./g, ',') : '';
     amountEl.replaceChildren(...[h('div', { class: 'expr' }, exprText), valueEl, pill, conv].filter(Boolean));
   }
   const rateNum = () => parseFloat(String(f.rate).replace(',', '.')) || 0;
+  function unmask() {
+    if (!masked) return;
+    masked = false;
+    build();
+  }
 
   function toggleCur() {
     f.currency = f.currency === 'USD' ? 'UAH' : 'USD';
@@ -206,10 +223,12 @@ export function openEntry({ id, type, from, to } = {}) {
       rows.push(accRow('Віддаю', f.account, accs.filter(a => a.currency === 'USD'), v => { f.account = v; }));
       rows.push(accRow('Отримую', f.toAccount, accs.filter(a => a.currency === 'UAH'), v => { f.toAccount = v; }));
       const stashAcc = accs.find(a => a.currency === 'UAH' && !isFlow(a));
-      if (!ex && isFlow(account(f.toAccount)) && stashAcc) {
-        rows.push(h('label', { class: 'frow noarrow' }, h('span', { class: 'k' }, 'У тумбочку'),
-          h('input', { type: 'text', inputmode: 'decimal', value: f.stash, placeholder: '0 ₴', 'aria-label': 'Скільки гривень покласти в ' + stashAcc.name,
-            oninput: e => { f.stash = e.target.value; } })));
+      if (isFlow(account(f.toAccount)) && stashAcc) {
+        rows.push(masked && f.stash
+          ? h('button', { class: 'frow noarrow', onclick: unmask }, h('span', { class: 'k' }, 'У тумбочку'), h('span', { class: 'v' }, 'X XXX ₴'))
+          : h('label', { class: 'frow noarrow' }, h('span', { class: 'k' }, 'У тумбочку'),
+            h('input', { type: 'text', inputmode: 'decimal', value: f.stash, placeholder: '0 ₴', 'aria-label': 'Скільки гривень покласти в ' + stashAcc.name,
+              oninput: e => { f.stash = e.target.value; } })));
       }
     } else if (f.type === 'transfer') {
       rows.push(accRow('З рахунку', f.account, accs, v => { f.account = v; f.currency = accCur(v); }));
@@ -258,6 +277,7 @@ export function openEntry({ id, type, from, to } = {}) {
   }
 
   function press(k) {
+    if (masked) { masked = false; build(); }
     const seg = f.expr.split(OPS).pop();
     if (/^\d$/.test(k)) {
       if (seg.includes('.') && seg.split('.')[1].length >= 2) return;
@@ -318,13 +338,15 @@ export function openEntry({ id, type, from, to } = {}) {
       row.toAmount = round2(v * r);
       setPref('lastRate', r);
       const stash = parseFloat(String(f.stash).replace(/\s/g, '').replace(',', '.')) || 0;
-      const stashAcc = accounts().find(a => a.currency === 'UAH' && !isFlow(a));
-      if (stash > 0) {
-        if (stash > row.toAmount) { toast('У тумбочку не можна покласти більше, ніж отримано'); return; }
-        if (stashAcc && isFlow(account(row.toAccount))) {
-          put('tx', { id: uid(), date, month, type: 'transfer', account: row.toAccount, amount: round2(stash), currency: 'UAH',
-            category: '', toAccount: stashAcc.id, toAmount: round2(stash), rate: '', amountUah: '', note: 'З обміну', tags: '', source: 'app', deleted: 0, _local: Date.now() + 1 });
-        }
+      const stashAcc = (exStash && account(exStash.toAccount)) || accounts().find(a => a.currency === 'UAH' && !isFlow(a));
+      if (stash > row.toAmount && isFlow(account(row.toAccount))) { toast('У тумбочку не можна покласти більше, ніж отримано'); return; }
+      // частина гривень — у тумбочку: окремий переказ, звʼязаний з обміном (правиться й видаляється разом з ним)
+      if (stash > 0 && stashAcc && isFlow(account(row.toAccount))) {
+        put('tx', Object.assign({}, exStash || {}, { id: stashIdOf(row.id), date, month, type: 'transfer', account: row.toAccount, amount: round2(stash), currency: 'UAH',
+          category: '', toAccount: stashAcc.id, toAmount: round2(stash), rate: '', amountUah: '', note: (exStash && exStash.note) || 'З обміну', tags: '',
+          source: 'app', deleted: 0, _local: Date.now() + 1 }));
+      } else if (exStash) {
+        remove('tx', exStash.id);
       }
     } else if (f.type === 'transfer') {
       if (!f.account || !f.toAccount || f.account === f.toAccount) { toast('Оберіть два різні рахунки'); return; }
@@ -345,7 +367,9 @@ export function openEntry({ id, type, from, to } = {}) {
   }
 
   async function del() {
-    if (await ask('Видалити запис?', 'Запис зникне з усіх пристроїв і з таблиці.', 'Видалити', true)) {
+    const linked = ex.type === 'exchange' ? linkedStash(ex.id) : null;
+    if (await ask('Видалити запис?', 'Запис зникне з усіх пристроїв і з таблиці.' + (linked ? ' Разом з ним — переказ «З обміну» у тумбочку.' : ''), 'Видалити', true)) {
+      if (linked) remove('tx', linked.id);
       remove('tx', ex.id);
       toast('Видалено');
       close();

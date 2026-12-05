@@ -2,14 +2,38 @@
 import { h, icon } from '../util.js';
 import { state, emit, setPref, save, pendingCount, categories, profileOf, retryRejected, cat } from '../store.js';
 import { switchProfile, avatar } from './profile.js';
-import { syncNow, pairCode, reasonText } from '../sync.js';
+import { syncNow, pairCode, reasonText, reloadAll } from '../sync.js';
 import { makeConnectLink, fmtCode } from './connect.js';
 import { fontById } from '../theme.js';
 import { toggleRow, linkRow } from './common.js';
 import { toast, ask, choose, sheet } from '../ui.js';
-import { enablePin, disablePin, wipeDevice } from './lock.js';
+import { enablePin, disablePin, wipeDevice, showLock } from './lock.js';
 
-export const VERSION = '0.6.1';
+export const VERSION = '0.7.0';
+
+/** «Завантажити все з таблиці заново»: підхопити рядки, видалені в таблиці вручну. Невідправлене не чіпаємо. */
+async function reloadFromSheet() {
+  if (!(await ask('Завантажити все з таблиці заново?',
+    'Дані на цьому пристрої оновляться з таблиці: зникнуть записи, які видалили в таблиці вручну. Невідправлені зміни залишаться й підуть у таблицю.',
+    'Завантажити'))) return;
+  toast('Завантажую з таблиці…');
+  let g = await reloadAll();
+  if (g) {
+    const what = { tx: 'записів', categories: 'категорій', accounts: 'рахунків' }[g.table] || 'рядків';
+    if (!(await ask('У таблиці значно менше ' + what,
+      'У таблиці ' + g.server + ', а на пристрої ' + g.local + '. Можливо, рядки видалили випадково — перевірте таблицю (File → Version history). Прибрати їх з пристрою все одно?',
+      'Прибрати все одно', true))) return;
+    g = await reloadAll(true);
+  }
+  toast(state.sync.status === 'ok' ? 'Дані з таблиці завантажено' : (state.sync.error || 'Немає звʼязку з таблицею'));
+}
+
+/** «Сховати суми» вимикається лише тут; з PIN-кодом — після PIN-коду (довге натискання на головній лише вмикає). */
+async function setHideAmounts(v) {
+  if (!v && state.prefs.pinHash && !(await showLock('check'))) { emit(); return; }
+  setPref('hideAmounts', v);
+  emit();
+}
 const SORTS = [['manual', 'Вручну'], ['popular', 'Популярні'], ['alpha', 'А–Я']];
 
 /** Записи, які таблиця не прийняла: що це, чому, і що з ними зробити. */
@@ -140,13 +164,15 @@ export function renderSettings() {
       linkRow('Категорії доходів', String(categories('income').length), null, { href: '#/settings/categories/income' })),
     sec('Безпека й синхронізація',
       toggleRow('Вхід за PIN-кодом', !!p.pinHash, v => (v ? enablePin() : disablePin())),
-      toggleRow('Сховати суми', !!p.hideAmounts, v => { pref('hideAmounts', v); }),
+      toggleRow('Сховати суми', !!p.hideAmounts, setHideAmounts),
       linkRow('Google Таблиця', syncVal, () => syncNow().then(() => toast(state.sync.status === 'ok' ? 'Синхронізовано' : (state.sync.error || 'Немає звʼязку')))),
+      linkRow('Завантажити все з таблиці заново', '', reloadFromSheet),
       linkRow('Підключити інший пристрій', '', connectDevice)),
     s.error ? h('p', { class: 'hint neg', style: 'margin-top:-8px' }, s.error) : null,
     state.storage.error ? h('p', { class: 'hint neg storage-err', style: 'margin-top:-8px' }, state.storage.error) : null,
+    !state.storage.error && state.storage.warn ? h('p', { class: 'hint storage-warn', style: 'margin-top:-8px' }, state.storage.warn) : null,
     state.rejected.length ? rejectedBlock() : null,
-    h('p', { class: 'hint', style: 'margin-top:-8px' }, 'PIN-код і «Сховати суми» діють лише на цьому пристрої. «Сховати суми» — для показу застосунку іншим: замість сум буде X XXX ₴, графіки й відсотки лишаються; швидко — довге натискання на суму на головній. Посилання для іншого пристрою одноразове й діє 10 хвилин; ключа доступу в ньому немає.'),
+    h('p', { class: 'hint', style: 'margin-top:-8px' }, 'PIN-код і «Сховати суми» діють лише на цьому пристрої. «Сховати суми» — для показу застосунку іншим: замість сум буде X XXX ₴, графіки й відсотки лишаються; швидко сховати — довге натискання на суму на головній, показати — лише тут. Рядок, видалений у таблиці вручну, зникне з пристрою після «Завантажити все з таблиці заново». Посилання для іншого пристрою одноразове й діє 10 хвилин; ключа доступу в ньому немає.'),
     h('div', { class: 'group' }, h('button', { class: 'row', style: 'color:var(--neg)', onclick: disconnect }, 'Відключити цей пристрій')),
     h('p', { class: 'hint', style: 'text-align:center' }, 'Фінанси ' + VERSION));
 }

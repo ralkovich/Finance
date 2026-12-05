@@ -1,4 +1,5 @@
-import { load, state, subscribe, onLocalChange, onSaveError, requestPersist } from './store.js';
+import { load, preloadUi, flush, state, subscribe, onLocalChange, onSaveError, requestPersist } from './store.js';
+import { healthy } from './db.js';
 import { startAutoSync, schedule, onSyncNotice } from './sync.js';
 import { toast } from './ui.js';
 import { h, icon, todayStr } from './util.js';
@@ -21,19 +22,7 @@ import { renderEvents } from './views/events.js';
 import { renderYear } from './views/year.js';
 import { rollSel } from './views/common.js';
 
-load();
-applyPrefs();
-const linkCfg = readConnectLink();
-onLocalChange(() => schedule(400));
-// памʼять пристрою не записалась — кажемо одразу (не частіше ніж раз на 20 с), а на головній лишається смужка
-let saveWarned = 0;
-onSaveError(msg => {
-  if (Date.now() - saveWarned > 20000) { saveWarned = Date.now(); toast(msg, { important: true }); }
-  render();
-});
-onSyncNotice(msg => toast(msg, { important: true }));
-requestPersist();
-
+let linkCfg = null;
 const app = document.getElementById('app');
 const TABS = [
   { id: 'home', label: 'Головна', icon: 'home', href: '#/' },
@@ -101,27 +90,60 @@ export function render() {
   });
 }
 
-window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
-// застосунок лишився відкритим опівночі (або повернувся з фону наступного дня): новий день, місяць, рік
-let dayKey = todayStr();
-const checkDay = () => { const d = todayStr(); if (d !== dayKey) { dayKey = d; render(); } };
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDay(); });
-setInterval(checkDay, 30000);
-subscribe(render);
-render();
-startAutoSync();
-if (needsUnlock()) showLock();
-watchLock();
-
-if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  const hadController = !!navigator.serviceWorker.controller;
-  let reloaded = false;
-  // нова версія застосунку встановилась — перезавантажуємо, якщо зараз нічого не вводять
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || reloaded) return;
-    if (document.getElementById('overlay-root').children.length || document.querySelector('.lock')) return;
-    reloaded = true;
-    location.reload();
-  });
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+// зараз нічого не вводять — можна перезавантажити сторінку
+const idle = () => !document.getElementById('overlay-root').children.length && !document.querySelector('.lock') && !document.querySelector('.profile-pick');
+let reloading = false;
+async function reload() {
+  if (reloading) return;
+  reloading = true;
+  await flush();
+  location.reload();
 }
+
+async function boot() {
+  // тема — ще до читання памʼяті, щоб екран не блимав
+  preloadUi();
+  applyPrefs();
+  await load();
+  applyPrefs();
+  linkCfg = readConnectLink();
+  onLocalChange(() => schedule(400));
+  // памʼять пристрою не записалась — кажемо одразу (не частіше ніж раз на 20 с), а на головній лишається смужка
+  let saveWarned = 0;
+  onSaveError(msg => {
+    if (Date.now() - saveWarned > 20000) { saveWarned = Date.now(); toast(msg, { important: true }); }
+    render();
+  });
+  onSyncNotice(msg => toast(msg, { important: true }));
+  requestPersist();
+
+  window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
+  // застосунок лишився відкритим опівночі (або повернувся з фону наступного дня): новий день, місяць, рік
+  let dayKey = todayStr();
+  const checkDay = () => { const d = todayStr(); if (d !== dayKey) { dayKey = d; render(); } };
+  document.addEventListener('visibilitychange', () => {
+    // у фон — дописати все в памʼять, поки iOS не призупинила сторінку
+    if (document.hidden) { flush(); return; }
+    checkDay();
+    // iOS після довгого фону буває «вбиває» зʼєднання з IndexedDB — тоді перезапуск сторінки (дані вже в резерві)
+    healthy().then(ok => { if (!ok && idle()) reload(); });
+  });
+  window.addEventListener('pagehide', () => { flush(); });
+  setInterval(checkDay, 30000);
+  subscribe(render);
+  render();
+  startAutoSync();
+  if (needsUnlock()) showLock();
+  watchLock();
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    const hadController = !!navigator.serviceWorker.controller;
+    // нова версія застосунку встановилась — перезавантажуємо, якщо зараз нічого не вводять
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || !idle()) return;
+      reload();
+    });
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+}
+boot();
