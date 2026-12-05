@@ -14,6 +14,7 @@ import { renderConnect, readConnectLink } from './views/connect.js';
 import { openEntry } from './views/entry.js';
 import { needsUnlock, showLock, watchLock } from './views/lock.js';
 import { renderHomeSettings } from './views/widgets.js';
+import { renderSpend } from './views/spend.js';
 import { showProfilePick } from './views/profile.js';
 
 load();
@@ -53,6 +54,8 @@ export function render() {
   requestAnimationFrame(() => {
     rafPending = false;
     if (state.config && location.hash === lastHash && typing()) { deferred = true; return; }
+    // поки тягнуть віджет у налаштуваннях — не перемальовуємо (після відпускання перемалюється саме)
+    if (state.config && location.hash === lastHash && app.querySelector('.dragging')) return;
     lastHash = location.hash;
     applyPrefs();
     const y = window.scrollY;
@@ -66,6 +69,7 @@ export function render() {
     if (page === 'money' && parts[1] === 'account') view = renderAccountEdit(parts[2] || 'new');
     else if (page === 'money') view = renderMoney(parts[1] || null);
     else if (page === 'records') { view = renderRecords(); active = 'home'; }
+    else if (page === 'cats') { view = renderSpend(parts.slice(1)); active = 'home'; }
     else if (page === 'analytics') view = renderAnalytics();
     else if (page === 'settings') {
       if (parts[1] === 'fonts') view = renderFonts();
