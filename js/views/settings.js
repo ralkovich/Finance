@@ -1,16 +1,97 @@
 // Налаштування: вигляд, введення й категорії, безпека й синхронізація.
 import { h, icon } from '../util.js';
-import { state, emit, setPref, pendingCount, categories, profileOf } from '../store.js';
+import { state, emit, setPref, save, pendingCount, categories, profileOf, retryRejected, cat } from '../store.js';
 import { switchProfile, avatar } from './profile.js';
-import { syncNow } from '../sync.js';
-import { makeConnectLink } from './connect.js';
+import { syncNow, pairCode, reasonText } from '../sync.js';
+import { makeConnectLink, fmtCode } from './connect.js';
 import { fontById } from '../theme.js';
 import { toggleRow, linkRow } from './common.js';
-import { toast, ask, choose } from '../ui.js';
-import { enablePin, disablePin } from './lock.js';
+import { toast, ask, choose, sheet } from '../ui.js';
+import { enablePin, disablePin, wipeDevice } from './lock.js';
 
-export const VERSION = '0.6.0';
+export const VERSION = '0.6.1';
 const SORTS = [['manual', 'Вручну'], ['popular', 'Популярні'], ['alpha', 'А–Я']];
+
+/** Записи, які таблиця не прийняла: що це, чому, і що з ними зробити. */
+function rejectedBlock() {
+  const label = x => {
+    const r = x.row || {};
+    if (x.table === 'tx') {
+      const c = cat(r.category);
+      return [r.date, r.amount != null ? r.amount + ' ' + (r.currency === 'USD' ? '$' : '₴') : '', c ? c.name : '', r.note].filter(Boolean).join(' · ');
+    }
+    return ({ categories: 'категорія', accounts: 'рахунок', rates: 'курс', settings: 'налаштування профілю' }[x.table] || x.table) + ' ' + (r.name || r.id || '');
+  };
+  const discard = async () => {
+    if (!(await ask('Прибрати з пристрою?', 'Ці зміни зникнуть з цього пристрою (у таблиці їх немає), а дані з таблиці завантажаться заново.', 'Прибрати', true))) return;
+    state.rejected.forEach(x => {
+      const t = state.tables[x.table];
+      if (t) delete t[x.row.id];
+    });
+    state.rejected = [];
+    state.cursor = 0;
+    save(true);
+    emit();
+    syncNow();
+  };
+  return h('div', { class: 'card rejected', style: 'padding:14px 16px;margin-top:-4px' },
+    h('p', { style: 'margin:0 0 8px;color:var(--neg);font-weight:600' }, 'Таблиця не прийняла: ' + state.rejected.length),
+    h('p', { class: 'hint', style: 'margin:0 0 8px' }, 'Ці зміни є лише на цьому пристрої. Якщо скрипт таблиці щойно оновили — надішліть ще раз.'),
+    h('ul', { style: 'margin:0 0 12px;padding-left:18px;font-size:14px;line-height:1.5' },
+      state.rejected.slice(0, 8).map(x => h('li', null, label(x), h('span', { class: 'muted' }, ' — ' + reasonText(x.error))))),
+    h('div', { style: 'display:flex;gap:8px' },
+      h('button', { class: 'btn btn-primary', style: 'flex:1', onclick: () => { retryRejected(); toast('Надсилаю ще раз'); } }, 'Надіслати ще раз'),
+      h('button', { class: 'btn btn-ghost', style: 'flex:1', onclick: discard }, 'Прибрати')));
+}
+
+/** «Підключити інший пристрій»: одноразовий код на 10 хвилин (на другому пристрої — посилання або ввести код). */
+async function connectDevice() {
+  const s = sheet({ title: 'Підключити інший пристрій' });
+  const body = s.body;
+  body.append(h('p', { class: 'muted' }, 'Створюю одноразовий код…'));
+  let res;
+  try {
+    res = await pairCode();
+  } catch (e) {
+    body.replaceChildren(h('p', { class: 'err' }, /fetch|network|load failed|abort/i.test(e.message) ? 'Немає звʼязку з таблицею. Код створюється онлайн — спробуйте, коли буде інтернет.' : e.message));
+    return;
+  }
+  const share = async link => {
+    try {
+      if (navigator.share) await navigator.share({ title: 'Фінанси', url: link });
+      else { await navigator.clipboard.writeText(link); toast('Посилання скопійовано'); }
+    } catch (e) {
+      if (e && e.name !== 'AbortError') { await navigator.clipboard.writeText(link).catch(() => {}); toast('Посилання скопійовано'); }
+    }
+  };
+  const copy = link => navigator.clipboard.writeText(link).then(() => toast('Посилання скопійовано'), () => toast('Не вдалося скопіювати'));
+  if (!res) {
+    // скрипт таблиці ще старий: кодів не знає — лишається посилання з ключем
+    const link = makeConnectLink();
+    body.replaceChildren(
+      h('p', { class: 'muted', style: 'line-height:1.45' }, 'Скрипт таблиці ще старої версії, тому посилання міститиме сам ключ доступу. Надсилайте його лише собі й видаліть з переписки після підключення. Оновіть Code.gs — тоді тут буде одноразовий код на 10 хвилин.'),
+      h('button', { class: 'btn btn-primary', style: 'width:100%', onclick: () => share(link) }, 'Поділитися посиланням з ключем'),
+      h('button', { class: 'btn btn-ghost', style: 'width:100%;margin-top:8px', onclick: () => copy(link) }, 'Скопіювати'));
+    return;
+  }
+  const link = makeConnectLink(res.code);
+  const left = h('p', { class: 'hint pair-left', style: 'text-align:center' });
+  const tick = () => {
+    const ms = res.expires - Date.now();
+    if (!document.body.contains(left)) return clearInterval(timer);
+    if (ms <= 0) { left.textContent = 'Код минув — закрийте й створіть новий.'; left.classList.add('neg'); return clearInterval(timer); }
+    const m = Math.floor(ms / 60000), sec = Math.floor(ms / 1000) % 60;
+    left.textContent = 'Діє ще ' + m + ':' + String(sec).padStart(2, '0') + ' і лише для одного пристрою.';
+  };
+  const timer = setInterval(tick, 1000);
+  body.replaceChildren(
+    h('p', { class: 'muted', style: 'line-height:1.45;margin-top:0' }, 'Відкрийте посилання на іншому пристрої — або на екрані «Підключення до таблиці» вставте адресу й введіть код.'),
+    h('div', { class: 'pair-code num', 'data-link': link, style: 'font-size:34px;letter-spacing:4px;text-align:center;margin:8px 0 4px' }, fmtCode(res.code)),
+    left,
+    h('button', { class: 'btn btn-primary', style: 'width:100%', onclick: () => share(link) }, 'Поділитися посиланням'),
+    h('button', { class: 'btn btn-ghost', style: 'width:100%;margin-top:8px', onclick: () => copy(link) }, 'Скопіювати посилання'));
+  tick();
+}
 
 function ago(ts) {
   if (!ts) return 'ще не було';
@@ -30,21 +111,7 @@ export function renderSettings() {
       [['system', 'Системна'], ['light', 'Світла'], ['dark', 'Темна']].map(([v, l]) =>
         h('button', { 'aria-pressed': (p.theme || 'system') === v ? 'true' : 'false', onclick: () => pref('theme', v) }, l))));
 
-  const copyLink = async () => {
-    const link = makeConnectLink();
-    try {
-      if (navigator.share) await navigator.share({ title: 'Фінанси', url: link });
-      else { await navigator.clipboard.writeText(link); toast('Посилання скопійовано'); }
-    } catch (e) {
-      if (e && e.name !== 'AbortError') { await navigator.clipboard.writeText(link).catch(() => {}); toast('Посилання скопійовано'); }
-    }
-  };
-  const disconnect = async () => {
-    const n = pendingCount();
-    if (!(await ask('Відключити цей пристрій?', n ? 'Є невідправлені зміни: ' + n + '. Вони пропадуть.' : 'Дані в таблиці залишаться, на пристрої вони зітруться.', 'Відключити', true))) return;
-    localStorage.removeItem('fin.v1');
-    location.reload();
-  };
+  const disconnect = () => wipeDevice('Відключити цей пристрій?', 'Дані в таблиці залишаться, на пристрої вони зітруться.', 'Відключити');
   const s = state.sync;
   const n = pendingCount();
   const syncVal = s.status === 'error' ? 'помилка' : s.status === 'offline' ? 'офлайн' : n ? 'не відправлено: ' + n : ago(s.last);
@@ -75,9 +142,11 @@ export function renderSettings() {
       toggleRow('Вхід за PIN-кодом', !!p.pinHash, v => (v ? enablePin() : disablePin())),
       toggleRow('Сховати суми', !!p.hideAmounts, v => { pref('hideAmounts', v); }),
       linkRow('Google Таблиця', syncVal, () => syncNow().then(() => toast(state.sync.status === 'ok' ? 'Синхронізовано' : (state.sync.error || 'Немає звʼязку')))),
-      linkRow('Підключити інший пристрій', '', copyLink)),
+      linkRow('Підключити інший пристрій', '', connectDevice)),
     s.error ? h('p', { class: 'hint neg', style: 'margin-top:-8px' }, s.error) : null,
-    h('p', { class: 'hint', style: 'margin-top:-8px' }, 'PIN-код і «Сховати суми» діють лише на цьому пристрої. «Сховати суми» — для показу застосунку іншим: замість сум буде X XXX ₴, графіки й відсотки лишаються; швидко — довге натискання на суму на головній. Посилання для іншого пристрою містить ключ доступу — надсилайте його лише собі або членам сімʼї.'),
+    state.storage.error ? h('p', { class: 'hint neg storage-err', style: 'margin-top:-8px' }, state.storage.error) : null,
+    state.rejected.length ? rejectedBlock() : null,
+    h('p', { class: 'hint', style: 'margin-top:-8px' }, 'PIN-код і «Сховати суми» діють лише на цьому пристрої. «Сховати суми» — для показу застосунку іншим: замість сум буде X XXX ₴, графіки й відсотки лишаються; швидко — довге натискання на суму на головній. Посилання для іншого пристрою одноразове й діє 10 хвилин; ключа доступу в ньому немає.'),
     h('div', { class: 'group' }, h('button', { class: 'row', style: 'color:var(--neg)', onclick: disconnect }, 'Відключити цей пристрій')),
     h('p', { class: 'hint', style: 'text-align:center' }, 'Фінанси ' + VERSION));
 }

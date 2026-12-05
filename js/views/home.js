@@ -23,9 +23,18 @@ export function renderHome() {
     h('div', { class: 'topbar-r' }, syncChip(),
       h('button', { class: 'icon-btn', 'aria-label': 'Пошук по записах', onclick: () => openRecords({}, '#/') }, icon('search'))));
 
-  return h('main', { class: 'screen stack' }, head, hero(month, current, t), month === current ? activeEventBar() : null, renderWidgets(month, current),
+  return h('main', { class: 'screen stack' }, head, warnBar(), hero(month, current, t), month === current ? activeEventBar() : null, renderWidgets(month, current),
     !list.length && month !== current ? h('div', { class: 'empty' }, h('strong', null, 'Записів немає'), 'За цей місяць даних немає.') : null,
     h('button', { class: 'btn', onclick: () => openRecords({ period: month }, '#/') }, icon('search'), 'Усі записи й пошук'));
+}
+
+/** Дані під загрозою: не зберігаються на пристрої або таблиця не прийняла записи. Тап — у налаштування. */
+function warnBar() {
+  const msg = state.storage.error
+    ? 'Дані не зберігаються на пристрої'
+    : state.rejected.length ? 'Таблиця не прийняла записів: ' + state.rejected.length : '';
+  if (!msg) return null;
+  return h('a', { class: 'warn-bar', href: '#/settings', role: 'alert' }, h('span', { 'aria-hidden': 'true' }, '⚠️'), h('span', null, msg), icon('chev'));
 }
 
 /** Довге натискання на суму — «Сховати суми» (для показу застосунку іншим). */

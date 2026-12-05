@@ -2,16 +2,27 @@
 import { h, icon } from './util.js';
 
 let toastTimer;
-export function toast(msg) {
+let importantUntil = 0;
+/** important — попередження про дані (памʼять, синк): звичайний тост («Збережено») його не перекриває. */
+export function toast(msg, { important } = {}) {
+  if (!important && Date.now() < importantUntil) return;
   const el = document.getElementById('toast');
+  const ms = Math.max(2200, String(msg).length * 60);
   el.textContent = msg;
   el.classList.add('show');
+  if (important) importantUntil = Date.now() + ms;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+export function hideToast() {
+  clearTimeout(toastTimer);
+  importantUntil = 0;
+  document.getElementById('toast').classList.remove('show');
 }
 
 /** Нижня шторка. sub — закріплений блок під заголовком (пошук, сегменти). Повертає {close, body}. */
-export function sheet({ title, sub, onClose } = {}) {
+export function sheet({ title, sub, onClose, cls } = {}) {
   const root = document.getElementById('overlay-root');
   const body = h('div', { class: 'sheet-body' });
   let closed = false;
@@ -24,7 +35,7 @@ export function sheet({ title, sub, onClose } = {}) {
     if (onClose) onClose();
   };
   const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-  const wrap = h('div', { class: 'sheet-wrap', role: 'dialog', 'aria-modal': 'true', 'aria-label': title || '' },
+  const wrap = h('div', { class: 'sheet-wrap' + (cls ? ' ' + cls : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title || '' },
     h('div', { class: 'sheet-back', onclick: close }),
     h('div', { class: 'sheet' },
       h('div', { class: 'sheet-grab', 'aria-hidden': 'true' }),
@@ -74,11 +85,11 @@ export function choose(title, items, selected, onPick) {
   return s;
 }
 
-/** Підтвердження без системного confirm(). */
-export function ask(title, text, okLabel, danger) {
+/** Підтвердження без системного confirm(). overLock — поверх екрана PIN-коду («Забули PIN-код?»). */
+export function ask(title, text, okLabel, danger, { overLock } = {}) {
   return new Promise(resolve => {
     let done = false;
-    const s = sheet({ title, onClose: () => { if (!done) resolve(false); } });
+    const s = sheet({ title, cls: overLock ? 'over-lock' : '', onClose: () => { if (!done) resolve(false); } });
     s.body.append(
       text ? h('p', { class: 'muted', style: 'margin:0 0 16px;line-height:1.45;font-size:15px' }, text) : null,
       h('button', { class: 'btn ' + (danger ? 'btn-danger' : 'btn-primary'), style: 'width:100%', onclick: () => { done = true; s.close(); resolve(true); } }, okLabel),

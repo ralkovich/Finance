@@ -10,6 +10,7 @@ export const state = {
   cursor: 0,
   tables: { tx: {}, categories: {}, accounts: {}, rates: {}, settings: {} },
   outbox: [],           // [{table, row}]
+  rejected: [],         // [{table, row, error}] — таблиця не прийняла: лишаються на пристрої, можна надіслати ще раз
   prefs: {
     catSort: 'manual', lastAccount: {}, lastRate: null,
     theme: 'system', font: 'Verdana', boldNums: false, boldCur: false, tabLabels: true, quickRow: false,
@@ -18,6 +19,7 @@ export const state = {
     profile: '', profileTs: 0,
   },
   sync: { status: 'idle', error: '', last: 0, noSettings: false },
+  storage: { error: '', persisted: null }, // помилка запису в пам'ять пристрою; чи захищене сховище від очищення
 };
 
 export function load() {
@@ -29,26 +31,48 @@ export function load() {
       state.cursor = d.cursor || 0;
       TABLES.forEach(t => { state.tables[t] = (d.tables && d.tables[t]) || {}; });
       state.outbox = d.outbox || [];
+      state.rejected = d.rejected || [];
       Object.assign(state.prefs, d.prefs || {});
     }
   } catch (e) {
+    // зіпсовані дані не затираємо мовчки: відкладаємо копію, щоб можна було врятувати
     console.warn('load failed', e);
+    try { localStorage.setItem(KEY + '.broken', localStorage.getItem(KEY) || ''); } catch (e2) { /* місця немає */ }
+    state.storage.error = 'Не вдалося прочитати дані з памʼяті пристрою — вони завантажаться з таблиці заново.';
   }
 }
 
 let saveTimer = null;
+let saveErrorHook = () => {};
+/** Що робити, коли запис у память пристрою не вдався (показати попередження). */
+export function onSaveError(fn) { saveErrorHook = fn; }
 export function save(now) {
   clearTimeout(saveTimer);
   const write = () => {
     try {
       localStorage.setItem(KEY, JSON.stringify({
         config: state.config, cursor: state.cursor, tables: state.tables, outbox: state.outbox, prefs: state.prefs,
+        rejected: state.rejected,
       }));
+      if (state.storage.error) { state.storage.error = ''; emit(); }
     } catch (e) {
       console.warn('save failed', e);
+      const full = e && (e.name === 'QuotaExceededError' || e.code === 22 || /quota/i.test(e.message || ''));
+      state.storage.error = full
+        ? 'Памʼять застосунку на цьому пристрої переповнена: нові зміни не збережуться після закриття. Не закривайте застосунок, доки вони не підуть у таблицю.'
+        : 'Не вдалося зберегти дані на пристрої (' + ((e && e.name) || 'помилка') + '). Не закривайте застосунок, доки зміни не підуть у таблицю.';
+      saveErrorHook(state.storage.error);
     }
   };
   if (now) write(); else saveTimer = setTimeout(write, 150);
+}
+
+/** Попросити браузер не очищати сховище застосунку (iOS/Safari може чистити дані сайтів, якими давно не користувались). */
+export async function requestPersist() {
+  try {
+    if (!navigator.storage || !navigator.storage.persist) return;
+    state.storage.persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist());
+  } catch (e) { /* не підтримується */ }
 }
 
 export function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
@@ -57,12 +81,26 @@ export function emit() { listeners.forEach(fn => { try { fn(); } catch (e) { con
 let syncHook = () => {};
 export function onLocalChange(fn) { syncHook = fn; }
 
+/**
+ * Час правки (mts): коли запис змінили на цьому пристрої. Сервер не перезапише ним новішу правку з іншого пристрою.
+ * Завжди більший за час попередньої відомої правки — навіть якщо годинник телефона трохи відстає.
+ */
+function stamp(table, row) {
+  const prev = state.tables[table][row.id];
+  return Object.assign({}, row, { mts: Math.max(Date.now(), ((prev && Number(prev.mts)) || 0) + 1) });
+}
+function queue(table, row) {
+  const r = stamp(table, row);
+  state.tables[table][row.id] = r;
+  const i = state.outbox.findIndex(op => op.table === table && op.row.id === row.id);
+  const op = { table, row: Object.assign({}, r) };
+  if (i >= 0) state.outbox[i] = op; else state.outbox.push(op);
+  // нова версія відхиленого запису — знову в чергу замість старої
+  state.rejected = state.rejected.filter(x => !(x.table === table && x.row.id === row.id));
+}
 /** Локальна зміна: застосувати одразу, поставити в чергу на сервер. */
 export function put(table, row) {
-  state.tables[table][row.id] = Object.assign({}, row);
-  const i = state.outbox.findIndex(op => op.table === table && op.row.id === row.id);
-  const op = { table, row: Object.assign({}, row) };
-  if (i >= 0) state.outbox[i] = op; else state.outbox.push(op);
+  queue(table, row);
   save(true);
   emit();
   syncHook();
@@ -70,12 +108,17 @@ export function put(table, row) {
 /** Кілька змін разом (напр. перейменувати подію в усіх записах): одне збереження й одна перемальовка. */
 export function putMany(table, rows) {
   if (!rows.length) return;
-  rows.forEach(row => {
-    state.tables[table][row.id] = Object.assign({}, row);
-    const i = state.outbox.findIndex(op => op.table === table && op.row.id === row.id);
-    const op = { table, row: Object.assign({}, row) };
-    if (i >= 0) state.outbox[i] = op; else state.outbox.push(op);
+  rows.forEach(row => queue(table, row));
+  save(true);
+  emit();
+  syncHook();
+}
+/** Відхилені таблицею записи — ще раз у чергу (напр. після оновлення Code.gs). */
+export function retryRejected() {
+  state.rejected.forEach(x => {
+    if (!state.outbox.some(op => op.table === x.table && op.row.id === x.row.id)) state.outbox.push({ table: x.table, row: x.row });
   });
+  state.rejected = [];
   save(true);
   emit();
   syncHook();
@@ -255,6 +298,8 @@ export function monthsWithData() {
 }
 
 export const pendingCount = () => state.outbox.length;
+/** Зміни, яких немає в таблиці: у черзі + відхилені. Пропадуть, якщо стерти дані пристрою. */
+export const unsentCount = () => state.outbox.length + state.rejected.length;
 
 // ───── аналітика ─────
 

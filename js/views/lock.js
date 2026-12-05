@@ -1,7 +1,8 @@
 // PIN-код: діє лише на цьому пристрої. Зберігається тільки хеш.
 import { h, icon } from '../util.js';
-import { state, setPref, save, emit } from '../store.js';
-import { toast, ask } from '../ui.js';
+import { state, setPref, save, emit, unsentCount } from '../store.js';
+import { toast, hideToast, ask } from '../ui.js';
+import { syncNow } from '../sync.js';
 
 const LEN = 4;
 const RELOCK_MS = 60 * 1000;
@@ -84,11 +85,9 @@ export function showLock(mode = 'unlock') {
     e.preventDefault();
   }
 
-  const forgot = async () => {
-    if (!(await ask('Забули PIN-код?', 'Можна відключити цей пристрій: дані на ньому зітруться, а в таблиці залишаться. Потім підключіться знову за посиланням з іншого пристрою.', 'Відключити пристрій', true))) return;
-    localStorage.removeItem('fin.v1');
-    location.reload();
-  };
+  const forgot = () => wipeDevice('Забули PIN-код?',
+    'Можна відключити цей пристрій: дані на ньому зітруться, а в таблиці залишаться. Потім підключіться знову за посиланням з іншого пристрою.',
+    'Відключити пристрій');
 
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
   el.append(
@@ -105,6 +104,30 @@ export function showLock(mode = 'unlock') {
   document.addEventListener('keydown', onKey);
   open = { promise };
   return promise;
+}
+
+/**
+ * Стерти дані з пристрою («Забули PIN-код?», «Відключити цей пристрій»).
+ * Спершу пробуємо відправити невідправлене; якщо не вийшло — прямо кажемо, скільки змін пропаде.
+ */
+export async function wipeDevice(title, text, okLabel) {
+  if (unsentCount() && state.config) {
+    toast('Надсилаю невідправлене в таблицю…');
+    try { await syncNow(); } catch (e) { /* покажемо нижче */ }
+    hideToast();
+  }
+  const n = unsentCount();
+  const msg = n
+    ? 'На цьому пристрої є зміни, яких немає в таблиці: ' + n + '. Надіслати їх зараз не вдалося' +
+      (state.sync.error ? ' (' + state.sync.error + ')' : '') + '. Якщо відключити пристрій, вони пропадуть назавжди. ' +
+      'Краще підключитися до інтернету й спробувати ще раз.'
+    : text;
+  // з екрана PIN-коду діалог має бути над ним (раніше він відкривався під замком і його не було видно)
+  const overLock = !!document.querySelector('.lock');
+  if (!(await ask(title, msg, n ? 'Відключити й втратити зміни: ' + n : okLabel, true, { overLock }))) return false;
+  localStorage.removeItem('fin.v1');
+  location.reload();
+  return true;
 }
 
 export async function enablePin() {

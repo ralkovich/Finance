@@ -1,5 +1,6 @@
-import { load, state, subscribe, onLocalChange } from './store.js';
-import { startAutoSync, schedule } from './sync.js';
+import { load, state, subscribe, onLocalChange, onSaveError, requestPersist } from './store.js';
+import { startAutoSync, schedule, onSyncNotice } from './sync.js';
+import { toast } from './ui.js';
 import { h, icon, todayStr } from './util.js';
 import { applyPrefs } from './theme.js';
 import { renderHome } from './views/home.js';
@@ -24,6 +25,14 @@ load();
 applyPrefs();
 const linkCfg = readConnectLink();
 onLocalChange(() => schedule(400));
+// памʼять пристрою не записалась — кажемо одразу (не частіше ніж раз на 20 с), а на головній лишається смужка
+let saveWarned = 0;
+onSaveError(msg => {
+  if (Date.now() - saveWarned > 20000) { saveWarned = Date.now(); toast(msg, { important: true }); }
+  render();
+});
+onSyncNotice(msg => toast(msg, { important: true }));
+requestPersist();
 
 const app = document.getElementById('app');
 const TABS = [

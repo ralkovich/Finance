@@ -31,13 +31,42 @@ async function request(url, opts, ms = 25000) {
   }
 }
 
-/** Перевірка підключення без зміни даних. */
+const post = (url, body, ms) => request(url, {
+  method: 'POST',
+  headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+  body: JSON.stringify(body),
+}, ms);
+
+/** Перевірка підключення без зміни даних. Ключ — у тілі POST, не в адресі (адреси потрапляють у журнали Google). */
 export async function ping(url, token) {
-  const u = url + (url.includes('?') ? '&' : '?') + 'action=ping&token=' + encodeURIComponent(token);
-  const data = await request(u, { method: 'GET' }, 20000);
+  const data = await post(url, { token, action: 'ping', ops: [], since: Date.now() * 10 }, 20000);
   if (!data.ok) throw new Error(data.error === 'unauthorized' ? 'Ключ не підходить.' : (data.error || 'Помилка сервера'));
   return data;
 }
+
+/**
+ * Одноразовий код для підключення іншого пристрою (діє 10 хвилин). null — скрипт таблиці ще старий, кодів не знає.
+ * since — «з майбутнього»: старий скрипт сприйме запит як звичайний синк і нічого не надішле назад.
+ */
+export async function pairCode() {
+  const cfg = state.config;
+  const data = await post(cfg.url, { token: cfg.token, action: 'pair', ops: [], since: Date.now() * 10 }, 20000);
+  if (!data.ok) throw new Error(data.error === 'unauthorized' ? 'Ключ доступу не підходить' : (data.error || 'Помилка сервера'));
+  return data.code ? { code: data.code, expires: data.expires } : null;
+}
+
+/** Код з іншого пристрою → ключ доступу. */
+export async function redeemCode(url, code) {
+  const data = await post(url, { action: 'redeem', code }, 20000);
+  if (data.ok && data.token) return data.token;
+  if (data.error === 'pair_locked') throw new Error('Забагато невдалих спроб. Зачекайте 10 хвилин і створіть новий код.');
+  if (data.error === 'unauthorized') throw new Error('Скрипт таблиці ще старої версії й не знає кодів. Вставте ключ з листа «Підключення».');
+  throw new Error('Код не підходить: його вже використали або минуло 10 хвилин. Створіть новий на іншому пристрої.');
+}
+
+const key = op => op.table + '|' + (op.row && op.row.id);
+const REASONS = { bad_date: 'неправильна дата', bad_type: 'невідомий тип запису', bad_id: 'неправильний id', bad_json: 'зіпсовані налаштування', bad_op: 'невідома таблиця', unknown: 'скрипт таблиці не підтвердив' };
+export const reasonText = code => REASONS[code] || code || 'невідома причина';
 
 export function syncNow() {
   if (running) { again = true; return running; }
@@ -62,16 +91,7 @@ async function once() {
   setStatus('syncing');
   let data;
   try {
-    if (!batch.length && !state.cursor) {
-      const u = cfg.url + (cfg.url.includes('?') ? '&' : '?') + 'since=0&token=' + encodeURIComponent(cfg.token);
-      data = await request(u, { method: 'GET' });
-    } else {
-      data = await request(cfg.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ token: cfg.token, since: state.cursor, ops: batch }),
-      });
-    }
+    data = await post(cfg.url, { token: cfg.token, since: state.cursor, ops: batch });
   } catch (e) {
     const offline = e.name === 'AbortError' || /Failed to fetch|NetworkError|Load failed/i.test(e.message);
     setStatus(offline ? 'offline' : 'error', offline ? 'Немає звʼязку з таблицею' : e.message);
@@ -81,11 +101,30 @@ async function once() {
     setStatus('error', data && data.error === 'unauthorized' ? 'Ключ доступу не підходить' : (data && data.error) || 'Помилка сервера');
     return;
   }
+  const tables = data.tables || {};
+  // старий Code.gs (до 0.5) не знає листа «Налаштування» — профіль тоді живе лише на пристрої
+  state.sync.noSettings = !('settings' in tables);
+  // що таблиця не прийняла: новий скрипт називає кожен запис; старий лише рахує прийняті
+  let refused = [];
+  if (Array.isArray(data.rejected)) {
+    const why = new Map(data.rejected.map(x => [x.table + '|' + x.id, x.error]));
+    refused = batch.filter(op => why.has(key(op))).map(op => ({ table: op.table, row: op.row, error: why.get(key(op)) }));
+  } else if (typeof data.pushed === 'number') {
+    const expected = batch.filter(op => !(op.table === 'settings' && state.sync.noSettings));
+    if (data.pushed < expected.length) refused = expected.map(op => ({ table: op.table, row: op.row, error: 'unknown' }));
+  }
   // відправлене — прибрати з черги (якщо поки чекали, запис змінили ще раз — лишаємо нову версію)
   const sent = new Set(batch);
   state.outbox = state.outbox.filter(op => !sent.has(op));
-  const pending = new Set(state.outbox.map(op => op.table + '|' + op.row.id));
-  const tables = data.tables || {};
+  const newer = new Set(state.outbox.map(key));
+  refused = refused.filter(x => !newer.has(key(x)));
+  if (refused.length) {
+    const ids = new Set(refused.map(key));
+    state.rejected = state.rejected.filter(x => !ids.has(key(x))).concat(refused);
+  }
+  // запис, змінений на іншому пристрої пізніше, — показуємо новішу версію з таблиці
+  const stale = Array.isArray(data.stale) ? data.stale.length : 0;
+  const pending = new Set(state.outbox.map(key).concat(state.rejected.map(key)));
   Object.keys(tables).forEach(t => {
     if (!state.tables[t]) return;
     if (data.full) {
@@ -99,13 +138,19 @@ async function once() {
     });
   });
   state.cursor = Math.max(state.cursor || 0, Number(data.cursor) || 0);
-  // старий Code.gs (до 0.5) не знає листа «Налаштування» — профіль тоді живе лише на пристрої
-  state.sync.noSettings = !('settings' in tables);
   applyProfile(!state.sync.noSettings);
   save(true);
-  setStatus(state.outbox.length ? 'pending' : 'ok');
+  if (stale) notify(stale === 1 ? 'Запис змінили на іншому пристрої пізніше — показано новішу версію' : 'Записів, змінених на іншому пристрої пізніше: ' + stale + ' — показано новіші версії');
+  if (refused.length) notify('Таблиця не прийняла записів: ' + refused.length + '. Вони лишились на цьому пристрої — див. Налаштування');
+  if (state.rejected.length) setStatus('error', 'Таблиця не прийняла записів: ' + state.rejected.length);
+  else setStatus(state.outbox.length ? 'pending' : 'ok');
   if (state.outbox.length) again = true;
 }
+
+let notifyHook = () => {};
+/** Як показати повідомлення синхронізації (тост). */
+export function onSyncNotice(fn) { notifyHook = fn; }
+const notify = msg => { try { notifyHook(msg); } catch (e) { /* без UI */ } };
 
 export function startAutoSync() {
   schedule(50);

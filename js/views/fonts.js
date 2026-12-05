@@ -14,6 +14,6 @@ export function renderFonts() {
       h('button', { class: 'font-row', role: 'radio', 'aria-checked': f.id === current ? 'true' : 'false', style: 'font-family:' + f.stack,
         onclick: () => { setPref('font', f.id); emit(); } },
         h('span', { class: 'nm' }, f.label),
-        h('span', { class: 'sample' }, h('b', null, money(181932, 'UAH', { decimals: 0 })), ' Продукти'),
+        h('span', { class: 'sample' }, h('b', null, money(12345, 'UAH', { decimals: 0, show: true })), ' Продукти'),
         f.id === current ? h('span', { role: 'img', 'aria-label': 'Обрано', style: 'display:contents' }, icon('check')) : h('span')))));
 }
